@@ -1,6 +1,7 @@
 import unittest
 
 from pythonosc.dispatcher import Dispatcher, Handler
+from pythonosc.osc_message_builder import OscMessageBuilder
 
 
 class TestDispatcher(unittest.IsolatedAsyncioTestCase):
@@ -261,6 +262,75 @@ class TestDispatcher(unittest.IsolatedAsyncioTestCase):
             dgram_async, ("127.0.0.1", 1234)
         )
         self.assertTrue(async_called)
+
+    def test_dynamic_map_during_dispatch(self):
+        called = []
+
+        def other_handler(address, *args):
+            called.append((address, args))
+
+        def new_callback(address, *args):
+            called.append((address, args))
+            self.dispatcher.map("/other_address", other_handler)
+
+        self.dispatcher.map("/new_callback", new_callback)
+
+        msg1 = OscMessageBuilder("/new_callback").build()
+        self.dispatcher.call_handlers_for_packet(msg1.dgram, ("127.0.0.1", 1234))
+
+        msg2 = OscMessageBuilder("/other_address").build()
+        self.dispatcher.call_handlers_for_packet(msg2.dgram, ("127.0.0.1", 1234))
+
+        self.assertEqual([("/new_callback", ()), ("/other_address", ())], called)
+
+    def test_dynamic_map_and_unmap_same_address_during_dispatch(self):
+        called = []
+
+        def added_handler(address, *args):
+            called.append("added")
+
+        def first_handler(address, *args):
+            called.append("first")
+            self.dispatcher.unmap("/same", first_handler)
+            self.dispatcher.map("/same", added_handler)
+
+        def second_handler(address, *args):
+            called.append("second")
+
+        self.dispatcher.map("/same", first_handler)
+        self.dispatcher.map("/same", second_handler)
+
+        msg = OscMessageBuilder("/same").build()
+        self.dispatcher.call_handlers_for_packet(msg.dgram, ("127.0.0.1", 1234))
+        self.assertEqual(["first", "second"], called)
+
+        called.clear()
+        self.dispatcher.call_handlers_for_packet(msg.dgram, ("127.0.0.1", 1234))
+        self.assertEqual(["second", "added"], called)
+
+    async def test_dynamic_map_during_async_dispatch(self):
+        called = []
+
+        async def other_handler(address, *args):
+            called.append((address, args))
+
+        async def new_callback(address, *args):
+            called.append((address, args))
+            self.dispatcher.map("/other_async", other_handler)
+
+        self.dispatcher.map("/new_async", new_callback)
+
+        msg1 = OscMessageBuilder("/new_async").build()
+        await self.dispatcher.async_call_handlers_for_packet(
+            msg1.dgram, ("127.0.0.1", 1234)
+        )
+
+        msg2 = OscMessageBuilder("/other_async").build()
+        await self.dispatcher.async_call_handlers_for_packet(
+            msg2.dgram, ("127.0.0.1", 1234)
+        )
+
+        self.assertEqual([("/new_async", ()), ("/other_async", ())], called)
 
 
 if __name__ == "__main__":
