@@ -64,6 +64,22 @@ class TestUdpClientClose(unittest.TestCase):
         self.assertTrue(mock_socket.close.called)
 
 
+class TestUdpClientReceive(unittest.TestCase):
+    @mock.patch("socket.socket")
+    def test_receive_large_datagram(self, mock_socket_ctor):
+        msg = osc_message_builder.build_msg("/large", "x" * 9000)
+        datagrams = [msg.dgram, b""]
+        # Model recv's truncation when its buffer is too small.
+        mock_socket_ctor.return_value.recv.side_effect = lambda size: datagrams.pop(0)[
+            :size
+        ]
+        client = udp_client.SimpleUDPClient("::1", 31337)
+
+        messages = list(client.get_messages())
+
+        self.assertEqual([m.dgram for m in messages], [msg.dgram])
+
+
 class TestUdpClientTimeout(unittest.TestCase):
     @mock.patch("socket.socket")
     def test_init_timeout(self, mock_socket_ctor):
