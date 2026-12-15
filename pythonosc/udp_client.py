@@ -94,7 +94,8 @@ class UDPClient(object):
             self._sock.settimeout(self._timeout)
 
         try:
-            return self._sock.recv(4096)
+            # Receive complete UDP datagrams, a smaller buffer would truncate them.
+            return self._sock.recv(65535)
         except (TimeoutError, socket.timeout, BlockingIOError):
             return b""
 
