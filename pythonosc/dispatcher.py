@@ -332,7 +332,7 @@ class Dispatcher(object):
             packet = osc_packet.OscPacket(data)
             for timed_msg in packet.messages:
                 now = time.time()
-                handlers = self.handlers_for_address(timed_msg.message.address)
+                handlers = list(self.handlers_for_address(timed_msg.message.address))
                 if not handlers:
                     continue
                 # If the message is to be handled later, then so be it.
@@ -369,7 +369,7 @@ class Dispatcher(object):
             packet = osc_packet.OscPacket(data)
             for timed_msg in packet.messages:
                 now = time.time()
-                handlers = self.handlers_for_address(timed_msg.message.address)
+                handlers = list(self.handlers_for_address(timed_msg.message.address))
                 if not handlers:
                     continue
                 # If the message is to be handled later, then so be it.

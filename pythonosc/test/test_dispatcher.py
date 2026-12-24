@@ -1,6 +1,9 @@
+import time
 import unittest
+import unittest.mock
 
 from pythonosc.dispatcher import Dispatcher, Handler
+from pythonosc.osc_bundle_builder import IMMEDIATELY, OscBundleBuilder
 from pythonosc.osc_message_builder import OscMessageBuilder
 
 
@@ -331,6 +334,104 @@ class TestDispatcher(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual([("/new_async", ()), ("/other_async", ())], called)
+
+    def test_unmatched_future_bundle_does_not_sleep(self):
+        self.dispatcher.map("/other", lambda address, *args: None)
+        bundle_builder = OscBundleBuilder(time.time() + 3600.0)
+        bundle_builder.add_content(OscMessageBuilder("/unmatched").build())
+        bundle = bundle_builder.build()
+
+        with unittest.mock.patch("pythonosc.dispatcher.time.sleep") as mock_sleep:
+            results = self.dispatcher.call_handlers_for_packet(
+                bundle.dgram, ("127.0.0.1", 1234)
+            )
+
+        self.assertEqual([], results)
+        mock_sleep.assert_not_called()
+
+    async def test_async_unmatched_future_bundle_does_not_sleep(self):
+        self.dispatcher.map("/other", lambda address, *args: None)
+        bundle_builder = OscBundleBuilder(time.time() + 3600.0)
+        bundle_builder.add_content(OscMessageBuilder("/unmatched").build())
+        bundle = bundle_builder.build()
+
+        with unittest.mock.patch(
+            "pythonosc.dispatcher.asyncio.sleep", new_callable=unittest.mock.AsyncMock
+        ) as mock_sleep:
+            results = await self.dispatcher.async_call_handlers_for_packet(
+                bundle.dgram, ("127.0.0.1", 1234)
+            )
+
+        self.assertEqual([], results)
+        mock_sleep.assert_not_called()
+
+    def test_matched_future_bundle_sleeps_when_strict_timing(self):
+        called = []
+        self.dispatcher.map("/matched", lambda address, *args: called.append(address))
+        bundle_builder = OscBundleBuilder(time.time() + 3600.0)
+        bundle_builder.add_content(OscMessageBuilder("/matched").build())
+        bundle = bundle_builder.build()
+
+        with unittest.mock.patch("pythonosc.dispatcher.time.sleep") as mock_sleep:
+            self.dispatcher.call_handlers_for_packet(bundle.dgram, ("127.0.0.1", 1234))
+
+        mock_sleep.assert_called_once()
+        self.assertGreater(mock_sleep.call_args.args[0], 0)
+        self.assertEqual(["/matched"], called)
+
+    async def test_async_matched_future_bundle_sleeps_when_strict_timing(self):
+        called = []
+
+        async def handler(address, *args):
+            called.append(address)
+
+        self.dispatcher.map("/matched", handler)
+        bundle_builder = OscBundleBuilder(time.time() + 3600.0)
+        bundle_builder.add_content(OscMessageBuilder("/matched").build())
+        bundle = bundle_builder.build()
+
+        with unittest.mock.patch(
+            "pythonosc.dispatcher.asyncio.sleep", new_callable=unittest.mock.AsyncMock
+        ) as mock_sleep:
+            await self.dispatcher.async_call_handlers_for_packet(
+                bundle.dgram, ("127.0.0.1", 1234)
+            )
+
+        mock_sleep.assert_awaited_once()
+        self.assertGreater(mock_sleep.await_args.args[0], 0)
+        self.assertEqual(["/matched"], called)
+
+    def test_default_handler_future_bundle_sleeps_when_strict_timing(self):
+        called = []
+        self.dispatcher.set_default_handler(
+            lambda address, *args: called.append(address)
+        )
+        bundle_builder = OscBundleBuilder(time.time() + 3600.0)
+        bundle_builder.add_content(OscMessageBuilder("/anything").build())
+        bundle = bundle_builder.build()
+
+        with unittest.mock.patch("pythonosc.dispatcher.time.sleep") as mock_sleep:
+            self.dispatcher.call_handlers_for_packet(bundle.dgram, ("127.0.0.1", 1234))
+
+        mock_sleep.assert_called_once()
+        self.assertEqual(["/anything"], called)
+
+    def test_bundle_skips_unmatched_future_and_dispatches_matched_immediate(self):
+        called = []
+        self.dispatcher.map("/matched", lambda address, *args: called.append(address))
+
+        outer = OscBundleBuilder(IMMEDIATELY)
+        outer.add_content(OscMessageBuilder("/matched").build())
+        inner_future = OscBundleBuilder(time.time() + 3600.0)
+        inner_future.add_content(OscMessageBuilder("/unmatched").build())
+        outer.add_content(inner_future.build())
+        bundle = outer.build()
+
+        with unittest.mock.patch("pythonosc.dispatcher.time.sleep") as mock_sleep:
+            self.dispatcher.call_handlers_for_packet(bundle.dgram, ("127.0.0.1", 1234))
+
+        mock_sleep.assert_not_called()
+        self.assertEqual(["/matched"], called)
 
 
 if __name__ == "__main__":
