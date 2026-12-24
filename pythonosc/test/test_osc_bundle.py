@@ -140,6 +140,50 @@ class TestOscBundle(unittest.TestCase):
     def test_unknown_type(self):
         osc_bundle.OscBundle(_DGRAM_UNKNOWN_TYPE)
 
+    @staticmethod
+    def _wrap_in_nested_bundles(dgram: bytes, depth: int) -> bytes:
+        for _ in range(depth):
+            dgram = (
+                b"#bundle\x00"
+                + b"\x00\x00\x00\x00\x00\x00\x00\x01"
+                + len(dgram).to_bytes(4, "big")
+                + dgram
+            )
+        return dgram
+
+    def test_nested_bundle_at_max_depth(self):
+        dgram = self._wrap_in_nested_bundles(
+            b"/a\x00\x00,\x00\x00\x00", osc_bundle.MAX_BUNDLE_DEPTH
+        )
+        bundle = osc_bundle.OscBundle(dgram)
+        current = bundle
+        for _ in range(osc_bundle.MAX_BUNDLE_DEPTH - 1):
+            self.assertEqual(1, current.num_contents)
+            current = current.content(0)
+            self.assertIsInstance(current, osc_bundle.OscBundle)
+        self.assertEqual(1, current.num_contents)
+        self.assertIsInstance(current.content(0), osc_message.OscMessage)
+        self.assertEqual("/a", current.content(0).address)
+
+    def test_nested_bundle_exceeding_max_depth_raises_parse_error(self):
+        for depth in (osc_bundle.MAX_BUNDLE_DEPTH + 1, 1200):
+            with self.subTest(depth=depth):
+                dgram = self._wrap_in_nested_bundles(b"/a\x00\x00,\x00\x00\x00", depth)
+                with self.assertRaises(osc_bundle.ParseError):
+                    osc_bundle.OscBundle(dgram)
+
+    def test_rejects_missing_bundle_prefix(self):
+        invalid_dgrams = [
+            b"NOTABUND\x00\x00\x00\x00\x00\x00\x00\x01",
+            b"",
+            b"#bundle",
+            b"/SYNC\x00\x00\x00,f\x00\x00?\x00\x00\x00",
+        ]
+        for dgram in invalid_dgrams:
+            with self.subTest(dgram=dgram):
+                with self.assertRaises(osc_bundle.ParseError):
+                    osc_bundle.OscBundle(dgram)
+
 
 if __name__ == "__main__":
     unittest.main()
