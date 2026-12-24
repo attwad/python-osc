@@ -30,13 +30,12 @@ loop.run_forever()
 
 """
 
-# mypy: disable-error-code="attr-defined"
-
 import asyncio
 import logging
 import os
 import socket
 import socketserver
+import sys
 from typing import Tuple
 
 from pythonosc import osc_message_builder
@@ -159,7 +158,7 @@ class ThreadingOSCTCPServer(socketserver.ThreadingMixIn, OSCTCPServer):
     """
 
 
-if hasattr(os, "fork"):
+if sys.platform != "win32" and hasattr(os, "fork"):
 
     class ForkingOSCTCPServer(socketserver.ForkingMixIn, OSCTCPServer):
         """Forking version of the OSC TCP server.
@@ -182,7 +181,7 @@ class AsyncOSCTCPServer:
         port: int,
         dispatcher: Dispatcher,
         mode: str = MODE_1_1,
-    ):
+    ) -> None:
         """
         :param server_address: IP address or hostname to bind to
         :param port: TCP port number to bind to
@@ -193,6 +192,7 @@ class AsyncOSCTCPServer:
         self._server_address = server_address
         self.dispatcher = dispatcher
         self.framing = get_framing(mode)
+        self._server: asyncio.Server | None = None
 
     async def __aenter__(self):
         return self
@@ -202,16 +202,18 @@ class AsyncOSCTCPServer:
 
     async def start(self) -> None:
         """creates a socket endpoint and registers it with our event loop"""
-        self._server = await asyncio.start_server(
+        server = await asyncio.start_server(
             self.handle, self._server_address, self._port
         )
+        self._server = server
 
-        async with self._server:
-            await self._server.serve_forever()
+        async with server:
+            await server.serve_forever()
 
     async def stop(self) -> None:
-        self._server.close()
-        await self._server.wait_closed()
+        if self._server is not None:
+            self._server.close()
+            await self._server.wait_closed()
 
     async def handle(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter

@@ -439,6 +439,10 @@ class TestAsync1_1Handler(unittest.IsolatedAsyncioTestCase):
         self.mock_writer.wait_closed.assert_awaited_once()
         self.assertTrue(any("framing error" in m for m in logs.output))
 
+    async def test_stop_before_start(self) -> None:
+        self.assertIsNone(self.server._server)
+        await self.server.stop()
+
 
 if __name__ == "__main__":
     unittest.main()
