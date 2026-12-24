@@ -89,6 +89,20 @@ class TestOscMessageBuilder(unittest.TestCase):
         reference = bytearray.fromhex("2f53594e430000002c000000")
         self.assertSequenceEqual(msg._dgram, reference)
 
+    def test_inferred_signed_integer_boundaries(self):
+        for value, arg_type in [
+            (-(2**31) - 1, "h"),
+            (-(2**31), "i"),
+            (2**31 - 1, "i"),
+            (2**31, "h"),
+        ]:
+            with self.subTest(value=value):
+                inferred = osc_message_builder.OscMessageBuilder("/control")
+                inferred.add_arg(value)
+                explicit = osc_message_builder.OscMessageBuilder("/control")
+                explicit.add_arg(value, arg_type)
+                self.assertEqual(inferred.build().dgram, explicit.build().dgram)
+
     def test_bool_encoding(self):
         builder = osc_message_builder.OscMessageBuilder("")
         builder.add_arg(0)
