@@ -222,18 +222,24 @@ class Dispatcher(object):
 
     def unmap(self, address, handler, *args, needs_reply_address=False):
         with self._lock:
+            handlers = self._map.get(address)
+            if not handlers:
+                raise ValueError(
+                    f"Address '{address}' doesn't have handler '{handler}' mapped to it"
+                )
             try:
                 if isinstance(handler, Handler):
-                    self._map[address].remove(handler)
+                    handlers.remove(handler)
                 else:
-                    self._map[address].remove(
-                        Handler(handler, list(args), needs_reply_address)
-                    )
+                    handlers.remove(Handler(handler, list(args), needs_reply_address))
             except ValueError as e:
                 if str(e) == "list.remove(x): x not in list":
                     raise ValueError(
                         f"Address '{address}' doesn't have handler '{handler}' mapped to it"
                     ) from e
+                raise
+            if not handlers:
+                del self._map[address]
 
     def handlers_for_address(
         self, address_pattern: str
@@ -297,7 +303,9 @@ class Dispatcher(object):
 
         with self._lock:
             mappings = tuple(
-                (addr, tuple(handlers)) for addr, handlers in self._map.items()
+                (addr, tuple(handlers))
+                for addr, handlers in self._map.items()
+                if handlers
             )
             default_handler = self._default_handler
 
