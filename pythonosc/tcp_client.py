@@ -30,7 +30,8 @@ class TCPClient:
         Args:
             address: IP address of server
             port: Port of server
-            family: address family parameter (passed to socket.getaddrinfo)
+            family: Address family for the socket (e.g., socket.AF_INET or socket.AF_INET6)
+            mode: OSC framing mode ("1.0" for length-prefixed, "1.1" for SLIP)
             timeout: Default timeout in seconds for socket operations
         """
 
@@ -155,7 +156,8 @@ class AsyncTCPClient:
         Args:
             address: IP address of server
             port: Port of server
-            family: address family parameter (passed to socket.getaddrinfo)
+            family: Address family for the socket (e.g., socket.AF_INET or socket.AF_INET6)
+            mode: OSC framing mode ("1.0" for length-prefixed, "1.1" for SLIP)
             timeout: Default timeout in seconds for socket operations
         """
         self.address: str = address
