@@ -170,8 +170,10 @@ class AsyncOSCTCPServer:
         mode: str = MODE_1_1,
     ):
         """
-        :param server_address: tuple of (IP address to bind to, port)
+        :param server_address: IP address or hostname to bind to
+        :param port: TCP port number to bind to
         :param dispatcher: a pythonosc.dispatcher.Dispatcher
+        :param mode: OSC framing mode ("1.0" for length-prefixed, "1.1" for SLIP)
         """
         self._port = port
         self._server_address = server_address

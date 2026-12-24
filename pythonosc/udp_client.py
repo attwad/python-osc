@@ -1,13 +1,7 @@
 """UDP Clients for sending OSC messages to an OSC server"""
 
-import sys
-
-if sys.version_info > (3, 5):
-    from collections.abc import Iterable
-else:
-    from collections import Iterable
-
 import socket
+from collections.abc import Iterable
 from typing import Generator, Union
 
 from pythonosc.dispatcher import Dispatcher
