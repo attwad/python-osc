@@ -329,7 +329,9 @@ class Dispatcher(object):
         for addr, handlers in mappings:
             if patterncompiled.match(addr) or (
                 "*" in addr
-                and re.match(addr.replace("*", ".*?") + "$", address_pattern)
+                and re.match(
+                    re.escape(addr).replace(r"\*", ".*?") + "$", address_pattern
+                )
             ):
                 yield from handlers
                 matched = True
@@ -356,7 +358,7 @@ class Dispatcher(object):
             packet = osc_packet.OscPacket(data)
             for timed_msg in packet.messages:
                 now = time.time()
-                handlers = self.handlers_for_address(timed_msg.message.address)
+                handlers = list(self.handlers_for_address(timed_msg.message.address))
                 if not handlers:
                     continue
                 # If the message is to be handled later, then so be it.
@@ -393,7 +395,7 @@ class Dispatcher(object):
             packet = osc_packet.OscPacket(data)
             for timed_msg in packet.messages:
                 now = time.time()
-                handlers = self.handlers_for_address(timed_msg.message.address)
+                handlers = list(self.handlers_for_address(timed_msg.message.address))
                 if not handlers:
                     continue
                 # If the message is to be handled later, then so be it.
@@ -410,7 +412,7 @@ class Dispatcher(object):
         return results
 
     def set_default_handler(
-        self, handler: Callable, needs_reply_address: bool = False
+        self, handler: Optional[Callable], needs_reply_address: bool = False
     ) -> None:
         """Sets the default handler
 

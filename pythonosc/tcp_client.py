@@ -10,6 +10,7 @@ from pythonosc.osc_bundle import OscBundle
 from pythonosc.osc_message import OscMessage
 from pythonosc.osc_message_builder import ArgValue, build_msg
 from pythonosc.osc_tcp_server import MODE_1_1, get_framing
+from pythonosc.parsing import slip
 from pythonosc.parsing.framing import FramingParser
 
 
@@ -29,7 +30,8 @@ class TCPClient:
         Args:
             address: IP address of server
             port: Port of server
-            family: address family parameter (passed to socket.getaddrinfo)
+            family: Address family for the socket (e.g., socket.AF_INET or socket.AF_INET6)
+            mode: OSC framing mode ("1.0" for length-prefixed, "1.1" for SLIP)
             timeout: Default timeout in seconds for socket operations
         """
 
@@ -58,13 +60,33 @@ class TCPClient:
         self.socket.sendall(self._framing.encode(content.dgram))
 
     def receive(self, timeout: float | None = None) -> List[bytes]:
+        """Receive framed OSC datagrams from the TCP stream.
+
+        Args:
+            timeout: Timeout in seconds for socket operations. Defaults to the
+                client timeout if ``None``.
+
+        Returns:
+            List of raw decoded OSC datagram bytes.
+
+        Raises:
+            slip.ProtocolError: If a malformed SLIP escape sequence is received.
+                The internal framing buffer is reset before re-raising so
+                subsequent calls are not stuck on corrupt bytes.
+            ValueError: If buffered data exceeds the parser's ``max_buffer_size``.
+                The internal framing buffer is reset before re-raising.
+        """
         messages = []
         effective_timeout = timeout if timeout is not None else self._timeout
         self.socket.settimeout(effective_timeout)
 
         with suppress(TimeoutError):
             while chunk := self.socket.recv(16384):
-                messages.extend(self._parser.feed(chunk))
+                try:
+                    messages.extend(self._parser.feed(chunk))
+                except (slip.ProtocolError, ValueError):
+                    self._parser.reset()
+                    raise
 
         return messages
 
@@ -134,7 +156,8 @@ class AsyncTCPClient:
         Args:
             address: IP address of server
             port: Port of server
-            family: address family parameter (passed to socket.getaddrinfo)
+            family: Address family for the socket (e.g., socket.AF_INET or socket.AF_INET6)
+            mode: OSC framing mode ("1.0" for length-prefixed, "1.1" for SLIP)
             timeout: Default timeout in seconds for socket operations
         """
         self.address: str = address
@@ -169,12 +192,32 @@ class AsyncTCPClient:
         return asyncio.wait_for(self.reader.read(16384), timeout)
 
     async def receive(self, timeout: float | None = None) -> List[bytes]:
+        """Receive framed OSC datagrams asynchronously from the TCP stream.
+
+        Args:
+            timeout: Timeout in seconds for read operations. Defaults to the
+                client timeout if ``None``.
+
+        Returns:
+            List of raw decoded OSC datagram bytes.
+
+        Raises:
+            slip.ProtocolError: If a malformed SLIP escape sequence is received.
+                The internal framing buffer is reset before re-raising so
+                subsequent calls are not stuck on corrupt bytes.
+            ValueError: If buffered data exceeds the parser's ``max_buffer_size``.
+                The internal framing buffer is reset before re-raising.
+        """
         messages = []
         effective_timeout = timeout if timeout is not None else self._timeout
 
-        with suppress(TimeoutError):
+        with suppress(TimeoutError, asyncio.TimeoutError):
             while chunk := await self._read_with_timeout(effective_timeout):
-                messages.extend(self._parser.feed(chunk))
+                try:
+                    messages.extend(self._parser.feed(chunk))
+                except (slip.ProtocolError, ValueError):
+                    self._parser.reset()
+                    raise
 
         return messages
 
