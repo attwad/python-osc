@@ -5,6 +5,7 @@ import collections
 import inspect
 import logging
 import re
+import threading
 import time
 from pythonosc import osc_packet
 from typing import (
@@ -142,6 +143,7 @@ class Dispatcher(object):
         self._map: DefaultDict[str, List[Handler]] = collections.defaultdict(list)
         self._default_handler: Optional[Handler] = None
         self._strict_timing = strict_timing
+        self._lock = threading.Lock()
 
     def map(
         self,
@@ -183,7 +185,8 @@ class Dispatcher(object):
         # http://opensoundcontrol.org/spec-1_0
         # regarding multiple mappings
         handlerobj = Handler(handler, list(args), needs_reply_address)
-        self._map[address].append(handlerobj)
+        with self._lock:
+            self._map[address].append(handlerobj)
         return handlerobj
 
     @overload
@@ -218,18 +221,19 @@ class Dispatcher(object):
         pass
 
     def unmap(self, address, handler, *args, needs_reply_address=False):
-        try:
-            if isinstance(handler, Handler):
-                self._map[address].remove(handler)
-            else:
-                self._map[address].remove(
-                    Handler(handler, list(args), needs_reply_address)
-                )
-        except ValueError as e:
-            if str(e) == "list.remove(x): x not in list":
-                raise ValueError(
-                    f"Address '{address}' doesn't have handler '{handler}' mapped to it"
-                ) from e
+        with self._lock:
+            try:
+                if isinstance(handler, Handler):
+                    self._map[address].remove(handler)
+                else:
+                    self._map[address].remove(
+                        Handler(handler, list(args), needs_reply_address)
+                    )
+            except ValueError as e:
+                if str(e) == "list.remove(x): x not in list":
+                    raise ValueError(
+                        f"Address '{address}' doesn't have handler '{handler}' mapped to it"
+                    ) from e
 
     def handlers_for_address(
         self, address_pattern: str
@@ -291,8 +295,14 @@ class Dispatcher(object):
             # If the pattern is invalid, it won't match anything.
             return
 
+        with self._lock:
+            mappings = tuple(
+                (addr, tuple(handlers)) for addr, handlers in self._map.items()
+            )
+            default_handler = self._default_handler
+
         matched = False
-        for addr, handlers in self._map.items():
+        for addr, handlers in mappings:
             if patterncompiled.match(addr) or (
                 "*" in addr
                 and re.match(addr.replace("*", ".*?") + "$", address_pattern)
@@ -300,9 +310,9 @@ class Dispatcher(object):
                 yield from handlers
                 matched = True
 
-        if not matched and self._default_handler:
+        if not matched and default_handler:
             logging.debug("No handler matched but default handler present, added it.")
-            yield self._default_handler
+            yield default_handler
 
     def call_handlers_for_packet(
         self, data: bytes, client_address: Tuple[str, int]
@@ -386,6 +396,7 @@ class Dispatcher(object):
             handler: Callback function to handle unmapped requests
             needs_reply_address: Whether the callback shall be passed the client address
         """
-        self._default_handler = (
-            None if (handler is None) else Handler(handler, [], needs_reply_address)
-        )
+        with self._lock:
+            self._default_handler = (
+                None if (handler is None) else Handler(handler, [], needs_reply_address)
+            )
