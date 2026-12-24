@@ -382,6 +382,7 @@ class TestBuildMethods(unittest.TestCase):
         self.assertRaises(osc_types.BuildError, osc_types.write_float, "no float")
 
     def test_blob(self):
+        self.assertEqual(b"\x00\x00\x00\x00", osc_types.write_blob(b""))
         self.assertEqual(
             b"\x00\x00\x00\x02\x00\x01\x00\x00", osc_types.write_blob(b"\x00\x01")
         )
@@ -391,7 +392,8 @@ class TestBuildMethods(unittest.TestCase):
         )
 
     def test_blob_raises(self):
-        self.assertRaises(osc_types.BuildError, osc_types.write_blob, b"")
+        self.assertRaises(osc_types.BuildError, osc_types.write_blob, "not bytes")
+        self.assertRaises(osc_types.BuildError, osc_types.write_blob, None)
 
 
 if __name__ == "__main__":

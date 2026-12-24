@@ -354,10 +354,10 @@ def write_blob(val: bytes) -> bytes:
     """Returns the datagram for the given blob parameter value.
 
     Raises:
-      - BuildError if the value was empty or if its size didn't fit an OSC int.
+      - BuildError if the value is not bytes-like or if its size didn't fit an OSC int.
     """
-    if not val:
-        raise BuildError("Blob value cannot be empty")
+    if not isinstance(val, (bytes, bytearray)):
+        raise BuildError("Blob value must be bytes or bytearray")
     dgram = write_int(len(val))
     dgram += val
     while len(dgram) % _BLOB_DGRAM_PAD != 0:
