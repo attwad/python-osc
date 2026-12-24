@@ -1,9 +1,6 @@
 """Build OSC bundles for client applications."""
 
-from typing import List
-
-from pythonosc import osc_bundle
-from pythonosc import osc_message
+from pythonosc import osc_bundle, osc_message
 from pythonosc.parsing import osc_types
 
 # Shortcut to specify an immediate execution of messages in the bundle.
@@ -14,7 +11,7 @@ class BuildError(Exception):
     """Error raised when an error occurs building the bundle."""
 
 
-class OscBundleBuilder(object):
+class OscBundleBuilder:
     """Builds arbitrary OscBundle instances."""
 
     def __init__(self, timestamp: int) -> None:
@@ -25,7 +22,7 @@ class OscBundleBuilder(object):
                        seconds since the epoch in UTC or IMMEDIATELY.
         """
         self._timestamp = timestamp
-        self._contents: List[osc_bundle.OscBundle | osc_message.OscMessage] = []
+        self._contents: list[osc_bundle.OscBundle | osc_message.OscMessage] = []
 
     def add_content(
         self, content: osc_bundle.OscBundle | osc_message.OscMessage
@@ -59,4 +56,4 @@ class OscBundleBuilder(object):
                     )
             return osc_bundle.OscBundle(dgram)
         except osc_types.BuildError as be:
-            raise BuildError(f"Could not build the bundle {be}")
+            raise BuildError(f"Could not build the bundle {be}") from be

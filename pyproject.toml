@@ -39,8 +39,11 @@ dev = [
 module-name = "pythonosc"
 module-root = "."
 
+[tool.ruff]
+target-version = "py310"
+
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F"]
+select = ["E4", "E7", "E9", "F", "B", "I", "UP"]
 
 [tool.mypy]
 # Would be great to turn this on, however there's too many cases it would break
@@ -52,11 +55,10 @@ disallow_subclassing_any = true
 # Allow functions _without_ type annotations, but require that annotations be
 # complete (possibly including the `Any` type) where they are present.
 disallow_incomplete_defs = true
-# check_untyped_defs = true
+check_untyped_defs = true
 disallow_untyped_decorators = true
 
-# # Would be great to turn these on eventually
-# no_implicit_optional = true
+no_implicit_optional = true
 # strict_optional = true
 
 warn_redundant_casts = true

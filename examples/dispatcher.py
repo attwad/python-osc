@@ -1,12 +1,13 @@
+from typing import Any
+
 from pythonosc.dispatcher import Dispatcher
-from typing import List, Any
 from pythonosc.osc_server import BlockingOSCUDPServer
 from pythonosc.udp_client import SimpleUDPClient
 
 dispatcher = Dispatcher()
 
 
-def set_filter(address: str, *args: List[Any]) -> None:
+def set_filter(address: str, *args: list[Any]) -> None:
     # We expect two float arguments
     if not len(args) == 2 or type(args[0]) is not float or type(args[1]) is not float:
         return

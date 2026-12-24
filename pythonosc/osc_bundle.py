@@ -1,9 +1,9 @@
 import logging
+from collections.abc import Iterator
+from typing import Any
 
 from pythonosc import osc_message
 from pythonosc.parsing import osc_types
-
-from typing import Any, Iterator, List, Union
 
 _BUNDLE_PREFIX = b"#bundle\x00"
 
@@ -12,7 +12,7 @@ class ParseError(Exception):
     """Base exception raised when a datagram parsing error occurs."""
 
 
-class OscBundle(object):
+class OscBundle:
     """Bundles elements that should be triggered at the same time.
 
     An element can be another OscBundle or an OscMessage.
@@ -33,14 +33,12 @@ class OscBundle(object):
         try:
             self._timestamp, index = osc_types.get_date(self._dgram, index)
         except osc_types.ParseError as pe:
-            raise ParseError(f"Could not get the date from the datagram: {pe}")
+            raise ParseError(f"Could not get the date from the datagram: {pe}") from pe
         # Get the contents as a list of OscBundle and OscMessage.
         self._contents = self._parse_contents(index)
 
-    def _parse_contents(
-        self, index: int
-    ) -> List[Union["OscBundle", osc_message.OscMessage]]:
-        contents = []  # type: List[Union[OscBundle, osc_message.OscMessage]]
+    def _parse_contents(self, index: int) -> list["OscBundle | osc_message.OscMessage"]:
+        contents: list[OscBundle | osc_message.OscMessage] = []
 
         try:
             # An OSC Bundle Element consists of its size and its contents.
@@ -51,9 +49,7 @@ class OscBundle(object):
                 # Get the sub content size.
                 content_size, index = osc_types.get_int(self._dgram, index)
                 if content_size <= 0 or content_size % 4:
-                    raise ParseError(
-                        "Invalid bundle element size: {}".format(content_size)
-                    )
+                    raise ParseError(f"Invalid bundle element size: {content_size}")
                 if content_size > len(self._dgram) - index:
                     raise ParseError("Bundle element exceeds the datagram length")
                 # Get the datagram for the sub content.
@@ -70,7 +66,7 @@ class OscBundle(object):
                         f"Could not identify content type of dgram {content_dgram!r}"
                     )
         except (osc_types.ParseError, osc_message.ParseError, IndexError) as e:
-            raise ParseError(f"Could not parse a content datagram: {e}")
+            raise ParseError(f"Could not parse a content datagram: {e}") from e
 
         return contents
 

@@ -1,11 +1,9 @@
 """Unit tests for the osc_types module."""
 
 import unittest
-
-from pythonosc.parsing import ntp
-from pythonosc.parsing import osc_types
-
 from datetime import datetime
+
+from pythonosc.parsing import ntp, osc_types
 
 
 class TestString(unittest.TestCase):
@@ -232,8 +230,10 @@ class TestFloat(unittest.TestCase):
             b"\x00\x00\x00\x00GARBAGE": (0.0, 4),
         }
 
-        for dgram, expected in cases.items():
-            self.assertAlmostEqual(expected, osc_types.get_float(dgram, 0))
+        for dgram, (expected_val, expected_index) in cases.items():
+            val, index = osc_types.get_float(dgram, 0)
+            self.assertAlmostEqual(expected_val, val)
+            self.assertEqual(expected_index, index)
 
     def test_get_float_raises_on_wrong_dgram(self):
         cases = [True]
@@ -263,8 +263,10 @@ class TestDouble(unittest.TestCase):
             b"\x00\x00\x00\x00\x00\x00\x00\x00GARBAGE": (0.0, 8),
         }
 
-        for dgram, expected in cases.items():
-            self.assertAlmostEqual(expected, osc_types.get_double(dgram, 0))
+        for dgram, (expected_val, expected_index) in cases.items():
+            val, index = osc_types.get_double(dgram, 0)
+            self.assertAlmostEqual(expected_val, val)
+            self.assertEqual(expected_index, index)
 
     def test_get_double_raises_on_wrong_dgram(self):
         cases = [True]

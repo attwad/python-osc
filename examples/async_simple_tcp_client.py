@@ -19,7 +19,7 @@ async def get_messages(client):
 
 
 async def send_messages(client):
-    for x in range(10):
+    for _ in range(10):
         r = random.random()
         print(f"Sending /filter {r}")
         await client.send_message("/filter", r)
@@ -42,9 +42,7 @@ async def init_main():
     async with tcp_client.AsyncSimpleTCPClient(
         args.ip, args.port, mode=args.mode
     ) as client:
-        async with asyncio.TaskGroup() as tg:
-            tg.create_task(get_messages(client))
-            tg.create_task(send_messages(client))
+        await asyncio.gather(get_messages(client), send_messages(client))
 
 
 if __name__ == "__main__":

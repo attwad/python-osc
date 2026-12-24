@@ -1,7 +1,6 @@
 import unittest
 
-from pythonosc import osc_bundle_builder
-from pythonosc import osc_message_builder
+from pythonosc import osc_bundle_builder, osc_message_builder
 
 
 class TestOscBundleBuilder(unittest.TestCase):
@@ -12,12 +11,14 @@ class TestOscBundleBuilder(unittest.TestCase):
         self.assertEqual(0, bundle.num_contents)
 
     def test_raises_on_build(self):
-        bundle = osc_bundle_builder.OscBundleBuilder(0.0)
-        bundle.add_content(None)
+        bundle = osc_bundle_builder.OscBundleBuilder(osc_bundle_builder.IMMEDIATELY)
+        bundle.add_content(None)  # type: ignore[arg-type]
         self.assertRaises(osc_bundle_builder.BuildError, bundle.build)
 
     def test_raises_on_invalid_timestamp(self):
-        bundle = osc_bundle_builder.OscBundleBuilder("I am not a timestamp")
+        bundle = osc_bundle_builder.OscBundleBuilder(
+            "I am not a timestamp"  # type: ignore[arg-type]
+        )
         self.assertRaises(osc_bundle_builder.BuildError, bundle.build)
 
     def test_build_complex_bundle(self):
@@ -37,8 +38,8 @@ class TestOscBundleBuilder(unittest.TestCase):
         # Now add the same bundle inside itself.
         bundle.add_content(sub_bundle)
 
-        bundle = bundle.build()
-        self.assertEqual(5, bundle.num_contents)
+        built_bundle = bundle.build()
+        self.assertEqual(5, built_bundle.num_contents)
 
 
 if __name__ == "__main__":

@@ -7,24 +7,19 @@ import logging
 import re
 import threading
 import time
-from pythonosc import osc_packet
+from collections.abc import Callable, Generator
 from typing import (
-    overload,
-    List,
-    Union,
     Any,
     AnyStr,
-    Generator,
-    Tuple,
-    Callable,
-    Optional,
-    DefaultDict,
+    overload,
 )
+
+from pythonosc import osc_packet
 from pythonosc.osc_message import OscMessage
 from pythonosc.osc_message_builder import ArgValue
 
 
-class Handler(object):
+class Handler:
     """Wrapper for a callback function that will be called when an OSC message is sent to the right address.
 
     Represents a handler callback function that will be called whenever an OSC message is sent to the address this
@@ -35,7 +30,7 @@ class Handler(object):
     def __init__(
         self,
         _callback: Callable,
-        _args: Union[Any, List[Any]],
+        _args: Any | list[Any],
         _needs_reply_address: bool = False,
     ) -> None:
         """
@@ -58,8 +53,8 @@ class Handler(object):
         )
 
     def invoke(
-        self, client_address: Tuple[str, int], message: OscMessage
-    ) -> Union[None, AnyStr, Tuple[AnyStr, ArgValue]]:
+        self, client_address: tuple[str, int], message: OscMessage
+    ) -> None | AnyStr | tuple[AnyStr, ArgValue]:
         """Invokes the associated callback function
 
         Args:
@@ -83,8 +78,8 @@ class Handler(object):
                 return self.callback(message.address, *message)
 
     async def async_invoke(
-        self, client_address: Tuple[str, int], message: OscMessage
-    ) -> Union[None, AnyStr, Tuple[AnyStr, ArgValue]]:
+        self, client_address: tuple[str, int], message: OscMessage
+    ) -> None | AnyStr | tuple[AnyStr, ArgValue]:
         """Invokes the associated callback function (asynchronously)
 
         Args:
@@ -123,7 +118,7 @@ class Handler(object):
                     return cb(message.address, *message)
 
 
-class Dispatcher(object):
+class Dispatcher:
     """Maps Handlers to OSC addresses and dispatches messages to the handler on matched addresses
 
     Maps OSC addresses to handler functions and invokes the correct handler when a message comes in.
@@ -140,8 +135,10 @@ class Dispatcher(object):
                 Disabling this can prevent memory/thread accumulation issues when receiving
                 many future-dated messages.
         """
-        self._map: DefaultDict[str, List[Handler]] = collections.defaultdict(list)
-        self._default_handler: Optional[Handler] = None
+        self._map: collections.defaultdict[str, list[Handler]] = (
+            collections.defaultdict(list)
+        )
+        self._default_handler: Handler | None = None
         self._strict_timing = strict_timing
         self._lock = threading.Lock()
 
@@ -149,7 +146,7 @@ class Dispatcher(object):
         self,
         address: str,
         handler: Callable,
-        *args: Union[Any, List[Any]],
+        *args: Any | list[Any],
         needs_reply_address: bool = False,
     ) -> Handler:
         """Map an address to a handler
@@ -204,7 +201,7 @@ class Dispatcher(object):
         self,
         address: str,
         handler: Callable,
-        *args: Union[Any, List[Any]],
+        *args: Any | list[Any],
         needs_reply_address: bool = False,
     ) -> None:
         """Remove an already mapped handler from an address
@@ -323,8 +320,8 @@ class Dispatcher(object):
             yield default_handler
 
     def call_handlers_for_packet(
-        self, data: bytes, client_address: Tuple[str, int]
-    ) -> List:
+        self, data: bytes, client_address: tuple[str, int]
+    ) -> list:
         """Invoke handlers for all messages in OSC packet
 
         The incoming OSC Packet is decoded and the handlers for each included message is found and invoked.
@@ -355,8 +352,8 @@ class Dispatcher(object):
         return results
 
     async def async_call_handlers_for_packet(
-        self, data: bytes, client_address: Tuple[str, int]
-    ) -> List:
+        self, data: bytes, client_address: tuple[str, int]
+    ) -> list:
         """
         This function calls the handlers registered to the dispatcher for
         every message it found in the packet.

@@ -1,16 +1,17 @@
 """Representation of an OSC message in a pythonesque way."""
 
 import logging
+from collections.abc import Iterator
+from typing import Any
 
 from pythonosc.parsing import osc_types
-from typing import List, Iterator, Any
 
 
 class ParseError(Exception):
     """Base exception raised when a datagram parsing error occurs."""
 
 
-class OscMessage(object):
+class OscMessage:
     """Representation of a parsed datagram representing an OSC message.
 
     An OSC message consists of an OSC Address Pattern followed by an OSC
@@ -19,7 +20,7 @@ class OscMessage(object):
 
     def __init__(self, dgram: bytes) -> None:
         self._dgram = dgram
-        self._parameters = []  # type: List[Any]
+        self._parameters: list[Any] = []
         self._parse_datagram()
 
     def __str__(self):
@@ -41,11 +42,11 @@ class OscMessage(object):
 
             type_tag = type_tag[1:]
 
-            params = []  # type: List[Any]
+            params: list[Any] = []
             param_stack = [params]
             # Parse each parameter given its type.
             for param in type_tag:
-                val = NotImplemented  # type: Any
+                val: Any = NotImplemented
                 if param == "i":  # Integer.
                     val, index = osc_types.get_int(self._dgram, index)
                 elif param == "h":  # Int64.
@@ -73,7 +74,7 @@ class OscMessage(object):
                 elif param == "N":  # Nil.
                     val = None
                 elif param == "[":  # Array start.
-                    array = []  # type: List[Any]
+                    array: list[Any] = []
                     param_stack[-1].append(array)
                     param_stack.append(array)
                 elif param == "]":  # Array stop.
@@ -92,7 +93,7 @@ class OscMessage(object):
                 raise ParseError(f"Missing closing bracket in type tag: {type_tag}")
             self._parameters = params
         except osc_types.ParseError as pe:
-            raise ParseError("Found incorrect datagram, ignoring it", pe)
+            raise ParseError("Found incorrect datagram, ignoring it", pe) from pe
 
     @property
     def address(self) -> str:
@@ -115,7 +116,7 @@ class OscMessage(object):
         return self._dgram
 
     @property
-    def params(self) -> List[Any]:
+    def params(self) -> list[Any]:
         """Convenience method for list(self) to get the list of parameters."""
         return list(self)
 

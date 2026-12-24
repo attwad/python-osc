@@ -27,7 +27,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
 
     with tcp_client.SimpleTCPClient(args.ip, args.port, mode=args.mode) as client:
-        for x in range(10):
+        for _ in range(10):
             n = random.random()
             print(f"Sending /filter {n}")
             client.send_message("/filter", n)

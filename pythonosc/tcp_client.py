@@ -2,8 +2,9 @@
 
 import asyncio
 import socket
+from collections.abc import AsyncGenerator, Awaitable, Generator, Iterable
 from contextlib import suppress
-from typing import Any, AsyncGenerator, Awaitable, Generator, Iterable, List, Union
+from typing import Any
 
 from pythonosc.dispatcher import Dispatcher
 from pythonosc.osc_bundle import OscBundle
@@ -49,7 +50,7 @@ class TCPClient:
     def __exit__(self, exc_type, exc_val, exc_tb):
         self.close()
 
-    def send(self, content: Union[OscMessage, OscBundle]) -> None:
+    def send(self, content: OscMessage | OscBundle) -> None:
         """Sends an :class:`OscMessage` or :class:`OscBundle` via TCP
 
         Args:
@@ -57,7 +58,7 @@ class TCPClient:
         """
         self.socket.sendall(self._framing.encode(content.dgram))
 
-    def receive(self, timeout: float | None = None) -> List[bytes]:
+    def receive(self, timeout: float | None = None) -> list[bytes]:
         messages = []
         effective_timeout = timeout if timeout is not None else self._timeout
         self.socket.settimeout(effective_timeout)
@@ -77,7 +78,7 @@ class SimpleTCPClient(TCPClient):
     """Simple OSC client that automatically builds :class:`OscMessage` from arguments"""
 
     def send_message(
-        self, address: str, value: Union[ArgValue, Iterable[ArgValue]] = ()
+        self, address: str, value: ArgValue | Iterable[ArgValue] = ()
     ) -> None:
         """Build :class:`OscMessage` from arguments and send to server
 
@@ -156,7 +157,7 @@ class AsyncTCPClient:
     async def __aexit__(self, exc_type, exc_val, exc_tb):
         await self.close()
 
-    def send(self, content: Union[OscMessage, OscBundle]) -> Awaitable[None]:
+    def send(self, content: OscMessage | OscBundle) -> Awaitable[None]:
         """Sends an :class:`OscMessage` or :class:`OscBundle` via TCP
 
         Args:
@@ -168,7 +169,7 @@ class AsyncTCPClient:
     def _read_with_timeout(self, timeout: float | None) -> Awaitable[bytes]:
         return asyncio.wait_for(self.reader.read(16384), timeout)
 
-    async def receive(self, timeout: float | None = None) -> List[bytes]:
+    async def receive(self, timeout: float | None = None) -> list[bytes]:
         messages = []
         effective_timeout = timeout if timeout is not None else self._timeout
 
@@ -189,7 +190,7 @@ class AsyncSimpleTCPClient(AsyncTCPClient):
     """Simple OSC client that automatically builds :class:`OscMessage` from arguments"""
 
     async def send_message(
-        self, address: str, value: Union[ArgValue, Iterable[ArgValue]] = ()
+        self, address: str, value: ArgValue | Iterable[ArgValue] = ()
     ) -> None:
         """Build :class:`OscMessage` from arguments and send to server
 

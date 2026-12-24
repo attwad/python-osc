@@ -4,29 +4,24 @@ It lets you access easily to OscMessage and OscBundle instances in the packet.
 """
 
 import time
+from typing import NamedTuple
 
+from pythonosc import osc_bundle, osc_message
 from pythonosc.parsing import osc_types
-from pythonosc import osc_bundle
-from pythonosc import osc_message
 
-from typing import List, NamedTuple
 
 # A namedtuple as returned my the _timed_msg_of_bundle function.
 # 1) the system time at which the message should be executed
 #    in seconds since the epoch.
 # 2) the actual message.
-TimedMessage = NamedTuple(
-    "TimedMessage",
-    [
-        ("time", float),
-        ("message", osc_message.OscMessage),
-    ],
-)
+class TimedMessage(NamedTuple):
+    time: float
+    message: osc_message.OscMessage
 
 
 def _timed_msg_of_bundle(
     bundle: osc_bundle.OscBundle, now: float
-) -> List[TimedMessage]:
+) -> list[TimedMessage]:
     """Returns messages contained in nested bundles as a list of TimedMessage."""
     msgs = []
     for content in bundle:
@@ -44,7 +39,7 @@ class ParseError(Exception):
     """Base error thrown when a packet could not be parsed."""
 
 
-class OscPacket(object):
+class OscPacket:
     """Unit of transmission of the OSC protocol.
 
     Any application that sends OSC Packets is an OSC Client.
@@ -75,9 +70,9 @@ class OscPacket(object):
                     "OSC Packet should at least contain an OscMessage or an OscBundle."
                 )
         except (osc_bundle.ParseError, osc_message.ParseError) as pe:
-            raise ParseError(f"Could not parse packet {pe}")
+            raise ParseError(f"Could not parse packet {pe}") from pe
 
     @property
-    def messages(self) -> List[TimedMessage]:
+    def messages(self) -> list[TimedMessage]:
         """Returns asc-time-sorted TimedMessages of the messages in this packet."""
         return self._messages

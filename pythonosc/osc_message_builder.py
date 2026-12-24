@@ -1,22 +1,31 @@
 """Build OSC messages for client applications."""
 
-from typing import Any, Iterable, List, Optional, Tuple, Union
+from collections.abc import Iterable
+from typing import Any
 
 from pythonosc import osc_message
 from pythonosc.parsing import osc_types
 
 # Represents a single OSC argument value.
 # Can be a primitive type, a MIDI packet, or a list/tuple for nested OSC arrays.
-ArgValue = Union[
-    str, bytes, bool, int, float, osc_types.MidiPacket, List[Any], Tuple[Any, ...], None
-]
+ArgValue = (
+    str
+    | bytes
+    | bool
+    | int
+    | float
+    | osc_types.MidiPacket
+    | list[Any]
+    | tuple[Any, ...]
+    | None
+)
 
 
 class BuildError(Exception):
     """Error raised when an incomplete message is trying to be built."""
 
 
-class OscMessageBuilder(object):
+class OscMessageBuilder:
     """Builds arbitrary OscMessage instances."""
 
     ARG_TYPE_FLOAT = "f"
@@ -48,17 +57,17 @@ class OscMessageBuilder(object):
         ARG_TYPE_NIL,
     )
 
-    def __init__(self, address: Optional[str] = None) -> None:
+    def __init__(self, address: str | None = None) -> None:
         """Initialize a new builder for a message.
 
         Args:
           - address: The osc address to send this message to.
         """
         self._address = address
-        self._args = []  # type: List[Tuple[str, Union[ArgValue, None]]]
+        self._args: list[tuple[str, ArgValue | None]] = []
 
     @property
-    def address(self) -> Optional[str]:
+    def address(self) -> str | None:
         """Returns the OSC address this message will be sent to."""
         return self._address
 
@@ -68,11 +77,11 @@ class OscMessageBuilder(object):
         self._address = value
 
     @property
-    def args(self) -> List[Tuple[str, Union[ArgValue, None]]]:
+    def args(self) -> list[tuple[str, ArgValue | None]]:
         """Returns the (type, value) arguments list of this message."""
         return self._args
 
-    def _valid_type(self, arg_type: Union[str, List[Any]]) -> bool:
+    def _valid_type(self, arg_type: str | list[Any]) -> bool:
         if isinstance(arg_type, str):
             return arg_type in self._SUPPORTED_ARG_TYPES
         elif isinstance(arg_type, list):
@@ -83,7 +92,7 @@ class OscMessageBuilder(object):
         return False
 
     def add_arg(
-        self, arg_value: ArgValue, arg_type: Optional[Union[str, List[Any]]] = None
+        self, arg_value: ArgValue, arg_type: str | list[Any] | None = None
     ) -> None:
         """Add a typed argument to this message.
 
@@ -102,7 +111,7 @@ class OscMessageBuilder(object):
             arg_type = self._get_arg_type(arg_value)
         if isinstance(arg_type, list):
             self._args.append((self.ARG_TYPE_ARRAY_START, None))
-            for v, t in zip(arg_value, arg_type):  # type: ignore[arg-type]
+            for v, t in zip(arg_value, arg_type, strict=True):  # type: ignore[arg-type]
                 self.add_arg(v, t)
             self._args.append((self.ARG_TYPE_ARRAY_STOP, None))
         else:
@@ -110,7 +119,7 @@ class OscMessageBuilder(object):
 
     # The return type here is actually Union[str, List[<self>]], however there
     # is no annotation for a recursive type like this.
-    def _get_arg_type(self, arg_value: ArgValue) -> Union[str, Any]:
+    def _get_arg_type(self, arg_value: ArgValue) -> str | Any:
         """Guess the type of a value.
 
         Args:
@@ -118,8 +127,9 @@ class OscMessageBuilder(object):
         Raises:
           - ValueError: if the type is not supported.
         """
+        arg_type: str | Any
         if isinstance(arg_value, str):
-            arg_type = self.ARG_TYPE_STRING  # type: Union[str, Any]
+            arg_type = self.ARG_TYPE_STRING
         elif isinstance(arg_value, bytes):
             arg_type = self.ARG_TYPE_BLOB
         elif arg_value is True:
@@ -196,11 +206,11 @@ class OscMessageBuilder(object):
 
             return osc_message.OscMessage(dgram)
         except osc_types.BuildError as be:
-            raise BuildError(f"Could not build the message: {be}")
+            raise BuildError(f"Could not build the message: {be}") from be
 
 
 def build_msg(
-    address: str, value: Union[ArgValue, Iterable[ArgValue]] = ()
+    address: str, value: ArgValue | Iterable[ArgValue] = ()
 ) -> osc_message.OscMessage:
     """Build a message from a scalar value or an iterable of arguments.
 

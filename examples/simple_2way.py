@@ -6,12 +6,11 @@ This can be used to demonstrate concurrent send and recieve over OSC
 
 import argparse
 import random
-import time
 import threading
+import time
 
-from pythonosc import udp_client
+from pythonosc import osc_server, udp_client
 from pythonosc.dispatcher import Dispatcher
-from pythonosc import osc_server
 
 
 def print_fader_handler(unused_addr, args, value):
@@ -70,7 +69,7 @@ def start_client(ip, port):
 # send random values between 0-1 to the three addresses
 def random_values(client):
     while True:
-        for x in range(10):
+        for _ in range(10):
             client.send_message("/1/fader2", random.random())
             client.send_message("/1/fader1", random.random())
             client.send_message("/1/xy1", [random.random(), random.random()])

@@ -1,8 +1,7 @@
 import unittest
 from unittest import mock
 
-from pythonosc import osc_message_builder
-from pythonosc import udp_client
+from pythonosc import osc_message_builder, udp_client
 
 
 class TestUdpClient(unittest.TestCase):
@@ -21,8 +20,8 @@ class TestUdpClient(unittest.TestCase):
 class TestSimpleUdpClient(unittest.TestCase):
     def setUp(self):
         self.patcher = mock.patch("pythonosc.udp_client.OscMessageBuilder")
-        self.patcher.start()
-        self.builder = udp_client.OscMessageBuilder.return_value
+        mock_builder_cls = self.patcher.start()
+        self.builder = mock_builder_cls.return_value
         self.msg = self.builder.build.return_value
         self.client = mock.Mock()
 

@@ -37,9 +37,7 @@ async def init_main():
     async with AsyncOSCTCPServer(
         args.ip, args.port, dispatcher, mode=args.mode
     ) as server:
-        async with asyncio.TaskGroup() as tg:
-            tg.create_task(server.start())
-            tg.create_task(loop())
+        await asyncio.gather(server.start(), loop())
 
 
 if __name__ == "__main__":
