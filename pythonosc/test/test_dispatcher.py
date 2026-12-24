@@ -2,7 +2,7 @@ import time
 import unittest
 import unittest.mock
 
-from pythonosc.dispatcher import Dispatcher, Handler
+from pythonosc.dispatcher import Dispatcher, Handler, _compile_address_pattern
 from pythonosc.osc_bundle_builder import IMMEDIATELY, OscBundleBuilder
 from pythonosc.osc_message_builder import OscMessageBuilder
 
@@ -401,6 +401,91 @@ class TestDispatcher(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual([("/new_async", ()), ("/other_async", ())], called)
+
+    def test_address_pattern_regex_cache_is_reused_and_bounded(self):
+        _compile_address_pattern.cache_clear()
+        self.assertEqual(_compile_address_pattern.cache_info().maxsize, 1024)
+
+        self.dispatcher.map("/cached/1", 1)
+        self.sortAndAssertSequenceEqual(
+            [Handler(1, [])], self.dispatcher.handlers_for_address("/cached/1")
+        )
+        info_after_first = _compile_address_pattern.cache_info()
+        self.assertEqual(info_after_first.misses, 1)
+        self.assertEqual(info_after_first.hits, 0)
+
+        self.sortAndAssertSequenceEqual(
+            [Handler(1, [])], self.dispatcher.handlers_for_address("/cached/1")
+        )
+        info_after_second = _compile_address_pattern.cache_info()
+        self.assertEqual(info_after_second.misses, 1)
+        self.assertEqual(info_after_second.hits, 1)
+
+        # Invalid regex patterns return None and are also cached.
+        self.sortAndAssertSequenceEqual(
+            [], self.dispatcher.handlers_for_address("/bad[z-a]")
+        )
+        self.sortAndAssertSequenceEqual(
+            [], self.dispatcher.handlers_for_address("/bad[z-a]")
+        )
+        info_after_invalid = _compile_address_pattern.cache_info()
+        self.assertEqual(info_after_invalid.misses, 2)
+        self.assertEqual(info_after_invalid.hits, 2)
+
+        # Cache size stays bounded by maxsize=1024.
+        for i in range(1100):
+            _compile_address_pattern(f"/dynamic/{i}")
+        self.assertLessEqual(_compile_address_pattern.cache_info().currsize, 1024)
+
+    def test_mappings_snapshot_reused_and_invalidated_on_map_unmap(self):
+        def handler_a(address, *args):
+            pass
+
+        def handler_b(address, *args):
+            pass
+
+        self.assertIsNone(self.dispatcher._mappings_snapshot)
+        self.dispatcher.map("/a", handler_a)
+        self.assertIsNone(self.dispatcher._mappings_snapshot)
+
+        # First lookup lazily builds the immutable snapshot.
+        self.sortAndAssertSequenceEqual(
+            [Handler(handler_a, [])], self.dispatcher.handlers_for_address("/a")
+        )
+        snapshot1 = self.dispatcher._mappings_snapshot
+        self.assertIsNotNone(snapshot1)
+
+        # Repeated lookups reuse the exact same snapshot without rebuilding.
+        self.sortAndAssertSequenceEqual(
+            [Handler(handler_a, [])], self.dispatcher.handlers_for_address("/a")
+        )
+        self.sortAndAssertSequenceEqual(
+            [], self.dispatcher.handlers_for_address("/unmapped")
+        )
+        self.assertIs(self.dispatcher._mappings_snapshot, snapshot1)
+
+        # map() invalidates the snapshot and rebuilds on next lookup.
+        self.dispatcher.map("/b", handler_b)
+        self.assertIsNone(self.dispatcher._mappings_snapshot)
+        self.sortAndAssertSequenceEqual(
+            [Handler(handler_b, [])], self.dispatcher.handlers_for_address("/b")
+        )
+        snapshot2 = self.dispatcher._mappings_snapshot
+        self.assertIsNotNone(snapshot2)
+        self.assertIsNot(snapshot2, snapshot1)
+
+        # unmap() invalidates the snapshot and rebuilds on next lookup.
+        self.dispatcher.unmap("/b", handler_b)
+        self.assertIsNone(self.dispatcher._mappings_snapshot)
+        self.sortAndAssertSequenceEqual([], self.dispatcher.handlers_for_address("/b"))
+        snapshot3 = self.dispatcher._mappings_snapshot
+        self.assertIsNotNone(snapshot3)
+        self.assertIsNot(snapshot3, snapshot2)
+
+        # Failed unmap() preserves the cached snapshot.
+        with self.assertRaises(ValueError):
+            self.dispatcher.unmap("/b", handler_b)
+        self.assertIs(self.dispatcher._mappings_snapshot, snapshot3)
 
     def test_wildcard_mapped_address_escapes_regex_metacharacters(self):
         cases = [
