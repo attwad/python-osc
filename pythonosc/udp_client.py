@@ -7,7 +7,7 @@ from typing import Generator, Union
 from pythonosc.dispatcher import Dispatcher
 from pythonosc.osc_bundle import OscBundle
 from pythonosc.osc_message import OscMessage
-from pythonosc.osc_message_builder import ArgValue, OscMessageBuilder
+from pythonosc.osc_message_builder import ArgValue, build_msg
 
 
 class UDPClient(object):
@@ -115,23 +115,18 @@ class SimpleUDPClient(UDPClient):
     """Simple OSC client that automatically builds :class:`OscMessage` from arguments"""
 
     def send_message(
-        self, address: str, value: Union[ArgValue, Iterable[ArgValue]]
+        self, address: str, value: Union[ArgValue, Iterable[ArgValue]] = ()
     ) -> None:
         """Build :class:`OscMessage` from arguments and send to server
 
         Args:
             address: OSC address the message shall go to
-            value: One or more arguments to be added to the message
+            value: One or more arguments to be added to the message. Omit or pass
+                an empty iterable for no arguments; an empty string is sent as a
+                string argument, ``None`` is sent as an OSC Nil argument, and a
+                4-tuple of byte integers (0..255) is sent as an OSC MIDI argument.
         """
-        builder = OscMessageBuilder(address=address)
-        if value is None:
-            pass
-        elif not isinstance(value, Iterable) or isinstance(value, (str, bytes)):
-            builder.add_arg(value)
-        else:
-            for val in value:
-                builder.add_arg(val)
-        msg = builder.build()
+        msg = build_msg(address, value)
         self.send(msg)
 
     def get_messages(self, timeout: float | None = None) -> Generator:
