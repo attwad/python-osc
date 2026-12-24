@@ -138,6 +138,78 @@ class TestAsyncTcpClient(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(client._parser.remaining, b"")
             self.assertEqual(await client.receive(), [msg.dgram])
 
+    @mock.patch("asyncio.open_connection")
+    async def test_receive_timeout_returns_collected_messages(self, mock_open_conn):
+        msg = osc_message_builder.OscMessageBuilder("/ping").build()
+        encoded = slip.encode(msg.dgram)
+
+        calls = 0
+
+        async def slow_read(_n: int) -> bytes:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return encoded
+            await asyncio.sleep(1.0)
+            return b""
+
+        mock_reader = mock.Mock()
+        mock_reader.read = slow_read
+        mock_writer = mock.Mock()
+        mock_writer.drain = mock.AsyncMock()
+        mock_writer.wait_closed = mock.AsyncMock()
+        mock_open_conn.return_value = (mock_reader, mock_writer)
+
+        async with tcp_client.AsyncTCPClient("127.0.0.1", 31337) as client:
+            received = await client.receive(timeout=0.01)
+
+        self.assertEqual(received, [msg.dgram])
+
+    @mock.patch("asyncio.open_connection")
+    async def test_receive_timeout_returns_empty_when_no_data(self, mock_open_conn):
+        async def hang(_n: int) -> bytes:
+            await asyncio.sleep(1.0)
+            return b""
+
+        mock_reader = mock.Mock()
+        mock_reader.read = hang
+        mock_writer = mock.Mock()
+        mock_writer.drain = mock.AsyncMock()
+        mock_writer.wait_closed = mock.AsyncMock()
+        mock_open_conn.return_value = (mock_reader, mock_writer)
+
+        async with tcp_client.AsyncTCPClient("127.0.0.1", 31337) as client:
+            received = await client.receive(timeout=0.01)
+
+        self.assertEqual(received, [])
+
+    @mock.patch("asyncio.open_connection")
+    async def test_receive_suppresses_py310_asyncio_timeout_error(self, mock_open_conn):
+        """Simulate Python 3.10 where asyncio.TimeoutError is not a TimeoutError subclass."""
+
+        class Py310AsyncioTimeoutError(Exception):
+            pass
+
+        msg = osc_message_builder.OscMessageBuilder("/py310").build()
+        encoded = slip.encode(msg.dgram)
+
+        mock_reader = mock.Mock()
+        mock_reader.read = mock.AsyncMock(
+            side_effect=[encoded, Py310AsyncioTimeoutError()]
+        )
+        mock_writer = mock.Mock()
+        mock_writer.drain = mock.AsyncMock()
+        mock_writer.wait_closed = mock.AsyncMock()
+        mock_open_conn.return_value = (mock_reader, mock_writer)
+
+        with mock.patch.object(
+            tcp_client.asyncio, "TimeoutError", Py310AsyncioTimeoutError
+        ):
+            async with tcp_client.AsyncTCPClient("127.0.0.1", 31337) as client:
+                received = await client.receive(timeout=0.5)
+
+        self.assertEqual(received, [msg.dgram])
+
 
 if __name__ == "__main__":
     unittest.main()
