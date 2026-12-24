@@ -132,6 +132,30 @@ class TestTCP_1_1_Handler(unittest.TestCase):
             b"\xc0/SYNC\00\00\00,isf\x00\x00\x00\x00\x00\x00\x00\x012\x00\x00\x00@@\x00\x00\xc0"
         )
 
+    def test_malformed_slip_frame_closes_cleanly(self):
+        self.dispatcher.map("/SYNC", self.mock_meth)
+        mock_sock = mock.Mock()
+        mock_sock.recv = mock.Mock(
+            side_effect=[b"\xc0\xdb\x00\xc0", _SIMPLE_MSG_NO_PARAMS_1_1, b""]
+        )
+        with self.assertLogs(osc_tcp_server.logger, level="WARNING") as logs:
+            osc_tcp_server.TCPHandler(mock_sock, self.client_address, self.server)
+        self.assertFalse(self.mock_meth.called)
+        self.assertEqual(mock_sock.recv.call_count, 1)
+        self.assertTrue(any("framing error" in m for m in logs.output))
+
+    def test_oversized_frame_closes_cleanly(self):
+        self.dispatcher.map("/SYNC", self.mock_meth)
+        mock_sock = mock.Mock()
+        mock_sock.recv = mock.Mock(
+            side_effect=[b"a" * (1048576 + 1), _SIMPLE_MSG_NO_PARAMS_1_1, b""]
+        )
+        with self.assertLogs(osc_tcp_server.logger, level="WARNING") as logs:
+            osc_tcp_server.TCPHandler(mock_sock, self.client_address, self.server)
+        self.assertFalse(self.mock_meth.called)
+        self.assertEqual(mock_sock.recv.call_count, 1)
+        self.assertTrue(any("framing error" in m for m in logs.output))
+
 
 class TestTCP_1_0_Handler(unittest.TestCase):
     def setUp(self):
@@ -249,6 +273,21 @@ class TestTCP_1_0_Handler(unittest.TestCase):
             b"\x00\x00\x00\x1c/SYNC\00\00\00,isf\x00\x00\x00\x00\x00\x00\x00\x012\x00\x00\x00@@\x00\x00"
         )
 
+    def test_oversized_frame_closes_cleanly(self):
+        self.dispatcher.map("/SYNC", self.mock_meth)
+        mock_sock = mock.Mock()
+        mock_sock.recv = mock.Mock(
+            side_effect=[
+                struct.pack("!I", 1048576 + 10) + b"a" * (1048576 + 1),
+                b"",
+            ]
+        )
+        with self.assertLogs(osc_tcp_server.logger, level="WARNING") as logs:
+            osc_tcp_server.TCPHandler(mock_sock, self.client_address, self.server)
+        self.assertFalse(self.mock_meth.called)
+        self.assertEqual(mock_sock.recv.call_count, 1)
+        self.assertTrue(any("framing error" in m for m in logs.output))
+
 
 class TestAsync1_1Handler(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
@@ -365,6 +404,40 @@ class TestAsync1_1Handler(unittest.IsolatedAsyncioTestCase):
         self.mock_writer.write.assert_called_with(
             b"\xc0/SYNC\00\00\00,isf\x00\x00\x00\x00\x00\x00\x00\x012\x00\x00\x00@@\x00\x00\xc0"
         )
+
+    async def test_malformed_slip_frame_closes_cleanly(self):
+        self.dispatcher.map("/SYNC", self.mock_meth)
+        self.mock_reader.read.side_effect = [
+            b"\xc0\xdb\x00\xc0",
+            _SIMPLE_MSG_NO_PARAMS_1_1,
+            b"",
+        ]
+        with self.assertLogs(osc_tcp_server.logger, level="WARNING") as logs:
+            await osc_tcp_server.AsyncOSCTCPServer.handle(
+                self.server, self.mock_reader, self.mock_writer
+            )
+        self.assertFalse(self.mock_meth.called)
+        self.assertEqual(self.mock_reader.read.call_count, 1)
+        self.mock_writer.close.assert_called_once()
+        self.mock_writer.wait_closed.assert_awaited_once()
+        self.assertTrue(any("framing error" in m for m in logs.output))
+
+    async def test_oversized_frame_closes_cleanly(self):
+        self.dispatcher.map("/SYNC", self.mock_meth)
+        self.mock_reader.read.side_effect = [
+            b"a" * (1048576 + 1),
+            _SIMPLE_MSG_NO_PARAMS_1_1,
+            b"",
+        ]
+        with self.assertLogs(osc_tcp_server.logger, level="WARNING") as logs:
+            await osc_tcp_server.AsyncOSCTCPServer.handle(
+                self.server, self.mock_reader, self.mock_writer
+            )
+        self.assertFalse(self.mock_meth.called)
+        self.assertEqual(self.mock_reader.read.call_count, 1)
+        self.mock_writer.close.assert_called_once()
+        self.mock_writer.wait_closed.assert_awaited_once()
+        self.assertTrue(any("framing error" in m for m in logs.output))
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/) and this p
 
 ## Unreleased
 
+- Parse the char (`c`) and symbol (`S`) argument types instead of skipping them, which misread every argument after them
 
 
 ## [1.10.3]

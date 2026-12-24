@@ -132,6 +132,26 @@ def get_int(dgram: bytes, start_index: int) -> Tuple[int, int]:
         raise ParseError(f"Could not parse datagram {e}")
 
 
+def get_char(dgram: bytes, start_index: int) -> Tuple[str, int]:
+    """Get an ASCII character, sent as 32 bits, from the datagram.
+
+    The character is in the lowest byte of a 32-bit big-endian integer.
+
+    Args:
+      dgram: A datagram packet.
+      start_index: An index where the character starts in the datagram.
+
+    Returns:
+      A tuple containing the character as a one-character string and the new
+      end index.
+
+    Raises:
+      ParseError if the datagram could not be parsed.
+    """
+    val, index = get_int(dgram, start_index)
+    return chr(val & 0xFF), index
+
+
 def write_int64(val: int) -> bytes:
     """Returns the datagram for the given 64-bit big-endian signed parameter value
 
@@ -346,10 +366,10 @@ def write_blob(val: bytes) -> bytes:
     """Returns the datagram for the given blob parameter value.
 
     Raises:
-      - BuildError if the value was empty or if its size didn't fit an OSC int.
+      - BuildError if the value is not bytes-like or if its size didn't fit an OSC int.
     """
-    if not val:
-        raise BuildError("Blob value cannot be empty")
+    if not isinstance(val, (bytes, bytearray)):
+        raise BuildError("Blob value must be bytes or bytearray")
     dgram = write_int(len(val))
     dgram += val
     while len(dgram) % _BLOB_DGRAM_PAD != 0:
@@ -398,7 +418,7 @@ def write_date(system_time: Union[int, float]) -> bytes:
         raise BuildError(ntpe)
 
 
-def write_rgba(val: bytes) -> bytes:
+def write_rgba(val: int) -> bytes:
     """Returns the datagram for the given rgba32 parameter value
 
     Raises:
@@ -410,7 +430,7 @@ def write_rgba(val: bytes) -> bytes:
         raise BuildError(f"Wrong argument value passed: {e}")
 
 
-def get_rgba(dgram: bytes, start_index: int) -> Tuple[bytes, int]:
+def get_rgba(dgram: bytes, start_index: int) -> Tuple[int, int]:
     """Get an rgba32 integer from the datagram.
 
     Args:
