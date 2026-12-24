@@ -332,6 +332,32 @@ class TestDispatcher(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual([("/new_async", ()), ("/other_async", ())], called)
 
+    def test_wildcard_mapped_address_escapes_regex_metacharacters(self):
+        cases = [
+            ("/foo(bar/*", "/foo(bar/1", "/foobar/1"),
+            ("/foo)bar/*", "/foo)bar/1", "/foobar/1"),
+            ("/foo[bar/*", "/foo[bar/1", "/foob/1"),
+            ("/foo[ab]/*", "/foo[ab]/1", "/fooa/1"),
+            ("/v1.0/*", "/v1.0/value", "/v1X0/value"),
+            ("/a+b/*", "/a+b/1", "/aaab/1"),
+            ("/foo?/*", "/foo?/1", "/fo/1"),
+            ("/a|b/*", "/a|b/1", "/a/1"),
+            ("/a^b$/*", "/a^b$/1", "/ab/1"),
+            (r"/a\b/*", r"/a\b/1", "/ab/1"),
+            ("/a{1,2}/*", "/a{1,2}/1", "/a/1"),
+            ("/foo(bar/*/v1.0/*", "/foo(bar/mid/v1.0/end", "/foo(bar/mid/v1X0/end"),
+        ]
+        for mapped_addr, matching_addr, non_matching_addr in cases:
+            with self.subTest(mapped_addr=mapped_addr):
+                disp = Dispatcher()
+                disp.map(mapped_addr, 1)
+                self.sortAndAssertSequenceEqual(
+                    [Handler(1, [])], disp.handlers_for_address(matching_addr)
+                )
+                self.sortAndAssertSequenceEqual(
+                    [], disp.handlers_for_address(non_matching_addr)
+                )
+
 
 if __name__ == "__main__":
     unittest.main()
