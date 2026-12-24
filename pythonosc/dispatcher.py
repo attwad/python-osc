@@ -313,7 +313,9 @@ class Dispatcher(object):
         for addr, handlers in mappings:
             if patterncompiled.match(addr) or (
                 "*" in addr
-                and re.match(addr.replace("*", ".*?") + "$", address_pattern)
+                and re.match(
+                    re.escape(addr).replace(r"\*", ".*?") + "$", address_pattern
+                )
             ):
                 yield from handlers
                 matched = True
