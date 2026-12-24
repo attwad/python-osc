@@ -129,6 +129,15 @@ class TestRGBA(unittest.TestCase):
         dgram = b"\x00" * 3
         self.assertRaises(osc_types.ParseError, osc_types.get_rgba, dgram, 2)
 
+    def test_write_and_get_rgba_int(self) -> None:
+        rgba_val: int = 0xFF00AA55
+        dgram: bytes = osc_types.write_rgba(rgba_val)
+        parsed_val: int
+        next_index: int
+        parsed_val, next_index = osc_types.get_rgba(dgram, 0)
+        self.assertEqual(rgba_val, parsed_val)
+        self.assertEqual(4, next_index)
+
 
 class TestMidi(unittest.TestCase):
     def test_get_midi(self):
