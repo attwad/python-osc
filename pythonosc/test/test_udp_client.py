@@ -1,3 +1,4 @@
+import socket
 import unittest
 from unittest import mock
 
@@ -99,9 +100,111 @@ class TestUdpClientTimeout(unittest.TestCase):
     def test_receive_override_timeout(self, mock_socket_ctor):
         mock_socket = mock_socket_ctor.return_value
         client = udp_client.UDPClient("::1", 31337, timeout=10.0)
+        mock_socket.reset_mock()
         mock_socket.recv.return_value = b"data"
         client.receive(timeout=5.0)
-        mock_socket.settimeout.assert_called_with(5.0)
+        self.assertEqual(
+            mock_socket.mock_calls,
+            [
+                mock.call.settimeout(5.0),
+                mock.call.recv(65535),
+                mock.call.settimeout(10.0),
+            ],
+        )
+
+    @mock.patch("socket.socket")
+    def test_receive_override_restores_nonblocking_mode(self, mock_socket_ctor):
+        mock_socket = mock_socket_ctor.return_value
+        client = udp_client.UDPClient("::1", 31337)
+        mock_socket.reset_mock()
+        mock_socket.recv.return_value = b"data"
+
+        client.receive(timeout=1.0)
+        self.assertEqual(
+            mock_socket.mock_calls,
+            [
+                mock.call.settimeout(1.0),
+                mock.call.recv(65535),
+                mock.call.setblocking(False),
+            ],
+        )
+
+        mock_socket.reset_mock()
+        client.receive()
+        self.assertEqual(
+            mock_socket.mock_calls,
+            [
+                mock.call.setblocking(False),
+                mock.call.recv(65535),
+            ],
+        )
+
+    @mock.patch("socket.socket")
+    def test_receive_override_restores_nonblocking_on_error(self, mock_socket_ctor):
+        mock_socket = mock_socket_ctor.return_value
+        client = udp_client.UDPClient("::1", 31337)
+        mock_socket.reset_mock()
+        mock_socket.recv.side_effect = OSError("boom")
+
+        with self.assertRaises(OSError):
+            client.receive(timeout=1.0)
+
+        self.assertEqual(
+            mock_socket.mock_calls,
+            [
+                mock.call.settimeout(1.0),
+                mock.call.recv(65535),
+                mock.call.setblocking(False),
+            ],
+        )
+
+    def test_receive_real_socket_restores_nonblocking_mode(self):
+        with udp_client.UDPClient("127.0.0.1", 31337) as client:
+            client._sock.bind(("127.0.0.1", 0))
+            self.assertFalse(client._sock.getblocking())
+            self.assertEqual(client._sock.gettimeout(), 0.0)
+            self.assertEqual(client.receive(timeout=0.01), b"")
+            self.assertFalse(client._sock.getblocking())
+            self.assertEqual(client._sock.gettimeout(), 0.0)
+            self.assertEqual(client.receive(), b"")
+            self.assertFalse(client._sock.getblocking())
+
+
+class TestUdpClientInitErrors(unittest.TestCase):
+    @mock.patch("socket.socket")
+    @mock.patch("socket.getaddrinfo")
+    def test_all_socket_attempts_fail_raises_last_oserror(
+        self, mock_getaddrinfo, mock_socket_ctor
+    ):
+        mock_getaddrinfo.return_value = [
+            (socket.AF_INET6, socket.SOCK_DGRAM, 0, "", ("::1", 31337, 0, 0)),
+            (socket.AF_INET, socket.SOCK_DGRAM, 0, "", ("127.0.0.1", 31337)),
+        ]
+        mock_socket_ctor.side_effect = [OSError("first error"), OSError("second error")]
+
+        with self.assertRaisesRegex(OSError, "second error"):
+            udp_client.UDPClient("localhost", 31337)
+
+    @mock.patch("socket.getaddrinfo", return_value=[])
+    def test_empty_getaddrinfo_raises_oserror(self, mock_getaddrinfo):
+        with self.assertRaises(OSError):
+            udp_client.UDPClient("localhost", 31337)
+
+    @mock.patch("socket.socket")
+    @mock.patch("socket.getaddrinfo")
+    def test_fallback_to_second_addrinfo_succeeds(
+        self, mock_getaddrinfo, mock_socket_ctor
+    ):
+        mock_getaddrinfo.return_value = [
+            (socket.AF_INET6, socket.SOCK_DGRAM, 0, "", ("::1", 31337, 0, 0)),
+            (socket.AF_INET, socket.SOCK_DGRAM, 0, "", ("127.0.0.1", 31337)),
+        ]
+        fallback_sock = mock.Mock()
+        mock_socket_ctor.side_effect = [OSError("ipv6 disabled"), fallback_sock]
+
+        client = udp_client.UDPClient("localhost", 31337)
+        self.assertIs(client._sock, fallback_sock)
+        fallback_sock.setblocking.assert_called_once_with(False)
 
 
 class TestDispatchClient(unittest.TestCase):

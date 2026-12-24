@@ -34,17 +34,26 @@ class UDPClient(object):
             timeout: Default timeout in seconds for socket operations
         """
 
+        last_error: OSError | None = None
+        sock: socket.socket | None = None
         for addr in socket.getaddrinfo(
             address, port, type=socket.SOCK_DGRAM, family=family
         ):
             af, socktype, protocol, canonname, sa = addr
 
             try:
-                self._sock = socket.socket(af, socktype)
-            except OSError:
+                sock = socket.socket(af, socktype)
+            except OSError as exc:
+                last_error = exc
                 continue
             break
 
+        if sock is None:
+            if last_error is not None:
+                raise last_error
+            raise OSError(f"Could not create UDP socket for {address}:{port}")
+
+        self._sock = sock
         self._sock.setblocking(False)
         if timeout is not None:
             self._sock.settimeout(timeout)
@@ -86,12 +95,20 @@ class UDPClient(object):
             self._sock.settimeout(timeout)
         elif self._timeout is not None:
             self._sock.settimeout(self._timeout)
+        else:
+            self._sock.setblocking(False)
 
         try:
             # Receive complete UDP datagrams, a smaller buffer would truncate them.
             return self._sock.recv(65535)
         except (TimeoutError, socket.timeout, BlockingIOError):
             return b""
+        finally:
+            if timeout is not None:
+                if self._timeout is not None:
+                    self._sock.settimeout(self._timeout)
+                else:
+                    self._sock.setblocking(False)
 
 
 class SimpleUDPClient(UDPClient):
