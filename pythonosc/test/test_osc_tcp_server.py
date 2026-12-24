@@ -366,6 +366,10 @@ class TestAsync1_1Handler(unittest.IsolatedAsyncioTestCase):
             b"\xc0/SYNC\00\00\00,isf\x00\x00\x00\x00\x00\x00\x00\x012\x00\x00\x00@@\x00\x00\xc0"
         )
 
+    async def test_stop_before_start(self) -> None:
+        self.assertIsNone(self.server._server)
+        await self.server.stop()
+
 
 if __name__ == "__main__":
     unittest.main()
