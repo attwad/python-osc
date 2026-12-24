@@ -172,7 +172,7 @@ class AsyncTCPClient:
         messages = []
         effective_timeout = timeout if timeout is not None else self._timeout
 
-        with suppress(TimeoutError):
+        with suppress(TimeoutError, asyncio.TimeoutError):
             while chunk := await self._read_with_timeout(effective_timeout):
                 messages.extend(self._parser.feed(chunk))
 
