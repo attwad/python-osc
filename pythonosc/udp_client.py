@@ -1,13 +1,7 @@
 """UDP Clients for sending OSC messages to an OSC server"""
 
-import sys
-
-if sys.version_info > (3, 5):
-    from collections.abc import Iterable
-else:
-    from collections import Iterable
-
 import socket
+from collections.abc import Iterable
 from typing import Generator, Union
 
 from pythonosc.dispatcher import Dispatcher
@@ -40,17 +34,26 @@ class UDPClient(object):
             timeout: Default timeout in seconds for socket operations
         """
 
+        last_error: OSError | None = None
+        sock: socket.socket | None = None
         for addr in socket.getaddrinfo(
             address, port, type=socket.SOCK_DGRAM, family=family
         ):
             af, socktype, protocol, canonname, sa = addr
 
             try:
-                self._sock = socket.socket(af, socktype)
-            except OSError:
+                sock = socket.socket(af, socktype)
+            except OSError as exc:
+                last_error = exc
                 continue
             break
 
+        if sock is None:
+            if last_error is not None:
+                raise last_error
+            raise OSError(f"Could not create UDP socket for {address}:{port}")
+
+        self._sock = sock
         self._sock.setblocking(False)
         if timeout is not None:
             self._sock.settimeout(timeout)
@@ -92,12 +95,20 @@ class UDPClient(object):
             self._sock.settimeout(timeout)
         elif self._timeout is not None:
             self._sock.settimeout(self._timeout)
+        else:
+            self._sock.setblocking(False)
 
         try:
             # Receive complete UDP datagrams, a smaller buffer would truncate them.
             return self._sock.recv(65535)
         except (TimeoutError, socket.timeout, BlockingIOError):
             return b""
+        finally:
+            if timeout is not None:
+                if self._timeout is not None:
+                    self._sock.settimeout(self._timeout)
+                else:
+                    self._sock.setblocking(False)
 
 
 class SimpleUDPClient(UDPClient):
@@ -134,7 +145,33 @@ class SimpleUDPClient(UDPClient):
 class DispatchClient(SimpleUDPClient):
     """OSC Client that includes a :class:`Dispatcher` for handling responses and other messages from the server"""
 
-    dispatcher = Dispatcher()
+    def __init__(
+        self,
+        address: str,
+        port: int,
+        allow_broadcast: bool = False,
+        family: socket.AddressFamily = socket.AF_UNSPEC,
+        timeout: float | None = None,
+        dispatcher: Dispatcher | None = None,
+    ) -> None:
+        """Initialize client
+
+        Args:
+            address: IP address of server
+            port: Port of server
+            allow_broadcast: Allow for broadcast transmissions
+            family: address family parameter (passed to socket.getaddrinfo)
+            timeout: Default timeout in seconds for socket operations
+            dispatcher: Optional :class:`Dispatcher` instance; creates a new one if omitted
+        """
+        super().__init__(
+            address,
+            port,
+            allow_broadcast=allow_broadcast,
+            family=family,
+            timeout=timeout,
+        )
+        self.dispatcher = dispatcher if dispatcher is not None else Dispatcher()
 
     def handle_messages(self, timeout: float | None = None) -> None:
         """Wait :int:`timeout` seconds for a message from the server and process each message with the registered
