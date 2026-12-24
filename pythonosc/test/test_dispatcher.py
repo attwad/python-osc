@@ -49,6 +49,12 @@ class TestDispatcher(unittest.IsolatedAsyncioTestCase):
             [Handler(handler, [])], self.dispatcher.handlers_for_address("/test")
         )
 
+    def test_clear_default_handler_with_none(self) -> None:
+        self.dispatcher.set_default_handler(lambda address, *args: None)
+        self.dispatcher.set_default_handler(None)
+
+        self.assertEqual([], list(self.dispatcher.handlers_for_address("/test")))
+
     def test_simple_map_and_match(self):
         handler = object()
         self.dispatcher.map("/test", handler, 1, 2, 3)

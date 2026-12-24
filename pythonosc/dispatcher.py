@@ -386,7 +386,7 @@ class Dispatcher(object):
         return results
 
     def set_default_handler(
-        self, handler: Callable, needs_reply_address: bool = False
+        self, handler: Optional[Callable], needs_reply_address: bool = False
     ) -> None:
         """Sets the default handler
 

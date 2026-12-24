@@ -40,6 +40,12 @@ class TestOscBundleBuilder(unittest.TestCase):
         bundle = bundle.build()
         self.assertEqual(5, bundle.num_contents)
 
+    def test_float_timestamp(self) -> None:
+        timestamp: float = 123.45
+        bundle = osc_bundle_builder.OscBundleBuilder(timestamp).build()
+        self.assertEqual(0, bundle.num_contents)
+        self.assertAlmostEqual(timestamp, bundle.timestamp, places=4)
+
 
 if __name__ == "__main__":
     unittest.main()

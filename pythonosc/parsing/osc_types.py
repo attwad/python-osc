@@ -384,7 +384,7 @@ def write_date(system_time: Union[int, float]) -> bytes:
         raise BuildError(ntpe)
 
 
-def write_rgba(val: bytes) -> bytes:
+def write_rgba(val: int) -> bytes:
     """Returns the datagram for the given rgba32 parameter value
 
     Raises:
@@ -396,7 +396,7 @@ def write_rgba(val: bytes) -> bytes:
         raise BuildError(f"Wrong argument value passed: {e}")
 
 
-def get_rgba(dgram: bytes, start_index: int) -> Tuple[bytes, int]:
+def get_rgba(dgram: bytes, start_index: int) -> Tuple[int, int]:
     """Get an rgba32 integer from the datagram.
 
     Args:
