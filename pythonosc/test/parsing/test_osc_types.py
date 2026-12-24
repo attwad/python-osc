@@ -129,6 +129,15 @@ class TestRGBA(unittest.TestCase):
         dgram = b"\x00" * 3
         self.assertRaises(osc_types.ParseError, osc_types.get_rgba, dgram, 2)
 
+    def test_write_and_get_rgba_int(self) -> None:
+        rgba_val: int = 0xFF00AA55
+        dgram: bytes = osc_types.write_rgba(rgba_val)
+        parsed_val: int
+        next_index: int
+        parsed_val, next_index = osc_types.get_rgba(dgram, 0)
+        self.assertEqual(rgba_val, parsed_val)
+        self.assertEqual(4, next_index)
+
 
 class TestMidi(unittest.TestCase):
     def test_get_midi(self):
@@ -382,6 +391,7 @@ class TestBuildMethods(unittest.TestCase):
         self.assertRaises(osc_types.BuildError, osc_types.write_float, "no float")
 
     def test_blob(self):
+        self.assertEqual(b"\x00\x00\x00\x00", osc_types.write_blob(b""))
         self.assertEqual(
             b"\x00\x00\x00\x02\x00\x01\x00\x00", osc_types.write_blob(b"\x00\x01")
         )
@@ -391,7 +401,39 @@ class TestBuildMethods(unittest.TestCase):
         )
 
     def test_blob_raises(self):
-        self.assertRaises(osc_types.BuildError, osc_types.write_blob, b"")
+        self.assertRaises(osc_types.BuildError, osc_types.write_blob, "not bytes")
+        self.assertRaises(osc_types.BuildError, osc_types.write_blob, None)
+
+
+class TestNegativeStartIndex(unittest.TestCase):
+    def test_all_getters_reject_negative_start_index_including_wraparound(self):
+        # Use 16-byte buffers so negative offsets like -8 / -16 would wrap around
+        # into valid slices without an explicit start_index < 0 check.
+        buf = b"\x00\x00\x00\x01\x00\x00\x00\x02\x00\x00\x00\x03\x00\x00\x00\x04"
+        immediate_buf = ntp.IMMEDIATELY + b"\x00" * 8
+        str_buf = b"abc\x00def\x00ghi\x00jkl\x00"
+        blob_buf = b"\x00\x00\x00\x00" * 4
+
+        getters = [
+            (osc_types.get_string, str_buf),
+            (osc_types.get_int, buf),
+            (osc_types.get_int64, buf),
+            (osc_types.get_uint64, buf),
+            (osc_types.get_float, buf),
+            (osc_types.get_double, buf),
+            (osc_types.get_blob, blob_buf),
+            (osc_types.get_rgba, buf),
+            (osc_types.get_midi, buf),
+            (osc_types.get_date, buf),
+            (osc_types.get_date, immediate_buf),
+            (osc_types.get_timetag, buf),
+        ]
+
+        for getter, dgram in getters:
+            for start_index in (-1, -4, -8, -16):
+                with self.subTest(getter=getter.__name__, start_index=start_index):
+                    with self.assertRaises(osc_types.ParseError):
+                        getter(dgram, start_index)
 
 
 if __name__ == "__main__":
