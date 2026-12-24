@@ -130,6 +130,26 @@ def get_int(dgram: bytes, start_index: int) -> Tuple[int, int]:
         raise ParseError(f"Could not parse datagram {e}")
 
 
+def get_char(dgram: bytes, start_index: int) -> Tuple[str, int]:
+    """Get an ASCII character, sent as 32 bits, from the datagram.
+
+    The character is in the lowest byte of a 32-bit big-endian integer.
+
+    Args:
+      dgram: A datagram packet.
+      start_index: An index where the character starts in the datagram.
+
+    Returns:
+      A tuple containing the character as a one-character string and the new
+      end index.
+
+    Raises:
+      ParseError if the datagram could not be parsed.
+    """
+    val, index = get_int(dgram, start_index)
+    return chr(val & 0xFF), index
+
+
 def write_int64(val: int) -> bytes:
     """Returns the datagram for the given 64-bit big-endian signed parameter value
 
