@@ -2,8 +2,7 @@ import socket
 import unittest
 from unittest import mock
 
-from pythonosc import osc_message_builder
-from pythonosc import udp_client
+from pythonosc import dispatcher, osc_message_builder, udp_client
 
 
 class TestUdpClient(unittest.TestCase):
@@ -206,6 +205,54 @@ class TestUdpClientInitErrors(unittest.TestCase):
         client = udp_client.UDPClient("localhost", 31337)
         self.assertIs(client._sock, fallback_sock)
         fallback_sock.setblocking.assert_called_once_with(False)
+
+
+class TestDispatchClient(unittest.TestCase):
+    @mock.patch("socket.socket")
+    def test_dispatcher_is_per_instance(self, mock_socket_ctor):
+        self.assertFalse(hasattr(udp_client.DispatchClient, "dispatcher"))
+
+        client1 = udp_client.DispatchClient("::1", 31337)
+        client2 = udp_client.DispatchClient("::1", 31338)
+
+        self.assertIsInstance(client1.dispatcher, dispatcher.Dispatcher)
+        self.assertIsInstance(client2.dispatcher, dispatcher.Dispatcher)
+        self.assertIsNot(client1.dispatcher, client2.dispatcher)
+
+        received = []
+        client1.dispatcher.map("/test", lambda addr, *args: received.append(args))
+
+        msg = osc_message_builder.build_msg("/test", 42)
+        sock1 = mock.Mock()
+        sock1.recv.side_effect = [msg.dgram, b""]
+        sock2 = mock.Mock()
+        sock2.recv.side_effect = [msg.dgram, b""]
+        client1._sock = sock1
+        client2._sock = sock2
+
+        client2.handle_messages()
+        self.assertEqual(received, [])
+
+        client1.handle_messages()
+        self.assertEqual(received, [(42,)])
+
+    @mock.patch("socket.socket")
+    def test_custom_dispatcher_argument(self, mock_socket_ctor):
+        custom_dispatcher = dispatcher.Dispatcher()
+        received = []
+        custom_dispatcher.map("/custom", lambda addr, *args: received.append(args))
+
+        client = udp_client.DispatchClient(
+            "::1", 31337, timeout=2.5, dispatcher=custom_dispatcher
+        )
+
+        self.assertIs(client.dispatcher, custom_dispatcher)
+        self.assertEqual(client._timeout, 2.5)
+
+        msg = osc_message_builder.build_msg("/custom", "hello")
+        mock_socket_ctor.return_value.recv.side_effect = [msg.dgram, b""]
+        client.handle_messages()
+        self.assertEqual(received, [("hello",)])
 
 
 if __name__ == "__main__":

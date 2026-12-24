@@ -111,6 +111,42 @@ class TestOscMessageBuilder(unittest.TestCase):
         builder.add_arg(True)
         self.assertEqual(builder.args, [("i", 0), ("i", 1), ("F", False), ("T", True)])
 
+    def test_add_arg_array_type_validation(self):
+        invalid_cases = [
+            ([1, 2], []),
+            ([], ["i"]),
+            ([1, 2], ["i"]),
+            ([1], ["i", "i"]),
+            ([1, [2, 3]], ["i", ["i"]]),
+            ([1, [2, 3]], ["i", []]),
+            (42, ["i"]),
+            ("ab", ["s", "s"]),
+            (1, ""),
+            (1, 0),
+        ]
+        for value, arg_type in invalid_cases:
+            with self.subTest(value=value, arg_type=arg_type):
+                builder = osc_message_builder.OscMessageBuilder("/test")
+                with self.assertRaises(ValueError):
+                    builder.add_arg(value, arg_type)
+                # Failed add_arg should not leave partial/corrupted args behind.
+                self.assertEqual([], builder.args)
+
+    def test_add_arg_empty_array(self):
+        for arg_type in (None, []):
+            with self.subTest(arg_type=arg_type):
+                builder = osc_message_builder.OscMessageBuilder("/test")
+                builder.add_arg([], arg_type)
+                msg = builder.build()
+                self.assertEqual([[]], msg.params)
+
+    def test_add_arg_empty_blob_roundtrip(self):
+        builder = osc_message_builder.OscMessageBuilder("/blob")
+        builder.add_arg(b"")
+        builder.add_arg(b"", builder.ARG_TYPE_BLOB)
+        msg = builder.build()
+        self.assertEqual([b"", b""], msg.params)
+
 
 if __name__ == "__main__":
     unittest.main()
