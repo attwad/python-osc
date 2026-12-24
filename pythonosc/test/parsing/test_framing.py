@@ -115,6 +115,39 @@ class TestBinaryLengthFraming(CommonFramingTest):
     def test_encode(self, framing: Framing) -> None:
         assert framing.encode(b"test") == b"\x00\x00\x00\x04test"
 
+    @mark.parametrize("count", [1, 2, 3])
+    def test_zero_length_frames_consumed_without_emitting_empty(
+        self, framing: Framing, count: int
+    ) -> None:
+        data = b"\x00\x00\x00\x00" * count
+        assert framing.decode_stream(data) == ([], len(data))
+
+    def test_zero_length_frame_consistent_with_trailing_byte(
+        self, framing: Framing
+    ) -> None:
+        assert framing.decode_stream(b"\x00\x00\x00\x00") == ([], 4)
+        assert framing.decode_stream(b"\x00\x00\x00\x00\x00") == ([], 4)
+
+    def test_zero_length_frames_surrounding_messages(self, framing: Framing) -> None:
+        expected = [b"one", b"two"]
+        data = (
+            b"\x00\x00\x00\x00"
+            + framing.encode(b"one")
+            + b"\x00\x00\x00\x00"
+            + framing.encode(b"two")
+            + b"\x00\x00\x00\x00"
+        )
+        for split in range(len(data) + 1):
+            parser = FramingParser(framing)
+            actual = parser.feed(data[:split]) + parser.feed(data[split:])
+            assert actual == expected, split
+            assert parser.remaining == b""
+
+    def test_nonzero_header_without_payload_is_not_consumed(
+        self, framing: Framing
+    ) -> None:
+        assert framing.decode_stream(b"\x00\x00\x00\x04") == ([], 0)
+
 
 class TestSquareFraming(CommonFramingTest):
     @fixture
