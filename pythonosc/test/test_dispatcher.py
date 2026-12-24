@@ -1,6 +1,9 @@
+import time
 import unittest
+import unittest.mock
 
 from pythonosc.dispatcher import Dispatcher, Handler
+from pythonosc.osc_bundle_builder import IMMEDIATELY, OscBundleBuilder
 from pythonosc.osc_message_builder import OscMessageBuilder
 
 
@@ -48,6 +51,12 @@ class TestDispatcher(unittest.IsolatedAsyncioTestCase):
         self.sortAndAssertSequenceEqual(
             [Handler(handler, [])], self.dispatcher.handlers_for_address("/test")
         )
+
+    def test_clear_default_handler_with_none(self) -> None:
+        self.dispatcher.set_default_handler(lambda address, *args: None)
+        self.dispatcher.set_default_handler(None)
+
+        self.assertEqual([], list(self.dispatcher.handlers_for_address("/test")))
 
     def test_simple_map_and_match(self):
         handler = object()
@@ -203,6 +212,67 @@ class TestDispatcher(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             self.dispatcher.unmap("/unmap/exception", handlerobj)
 
+    def test_unmap_last_handler_removes_entry_and_uses_default_handler(self):
+        called = []
+
+        def default_handler(address, *args):
+            called.append(("default", address))
+
+        def first_handler(address, *args):
+            called.append(("first", address))
+
+        def second_handler(address, *args):
+            called.append(("second", address))
+
+        self.dispatcher.set_default_handler(default_handler)
+        self.dispatcher.map("/foo", first_handler)
+        self.dispatcher.map("/foo", second_handler)
+
+        self.dispatcher.unmap("/foo", first_handler)
+        self.assertIn("/foo", self.dispatcher._map)
+        self.sortAndAssertSequenceEqual(
+            [Handler(second_handler, [])], self.dispatcher.handlers_for_address("/foo")
+        )
+
+        self.dispatcher.unmap("/foo", second_handler)
+        self.assertNotIn("/foo", self.dispatcher._map)
+        self.sortAndAssertSequenceEqual(
+            [Handler(default_handler, [])], self.dispatcher.handlers_for_address("/foo")
+        )
+
+        msg = OscMessageBuilder("/foo").build()
+        self.dispatcher.call_handlers_for_packet(msg.dgram, ("127.0.0.1", 1234))
+        self.assertEqual([("default", "/foo")], called)
+
+    def test_failed_unmap_does_not_insert_entry_or_block_default_handler(self):
+        def default_handler(address, *args):
+            pass
+
+        def dummyhandler():
+            pass
+
+        self.dispatcher.set_default_handler(default_handler)
+        with self.assertRaises(ValueError):
+            self.dispatcher.unmap("/never_mapped", dummyhandler)
+
+        self.assertNotIn("/never_mapped", self.dispatcher._map)
+        self.sortAndAssertSequenceEqual(
+            [Handler(default_handler, [])],
+            self.dispatcher.handlers_for_address("/never_mapped"),
+        )
+
+    def test_empty_handler_list_falls_back_to_default_handler(self):
+        def default_handler(address, *args):
+            pass
+
+        self.dispatcher.set_default_handler(default_handler)
+        self.dispatcher._map["/empty"] = []
+
+        self.sortAndAssertSequenceEqual(
+            [Handler(default_handler, [])],
+            self.dispatcher.handlers_for_address("/empty"),
+        )
+
     def test_handlers_for_address_wildcard_no_partial_match(self):
         self.dispatcher.map("/qwer/*/zxcv", 1)
         # Should not match
@@ -331,6 +401,104 @@ class TestDispatcher(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual([("/new_async", ()), ("/other_async", ())], called)
+
+    def test_unmatched_future_bundle_does_not_sleep(self):
+        self.dispatcher.map("/other", lambda address, *args: None)
+        bundle_builder = OscBundleBuilder(time.time() + 3600.0)
+        bundle_builder.add_content(OscMessageBuilder("/unmatched").build())
+        bundle = bundle_builder.build()
+
+        with unittest.mock.patch("pythonosc.dispatcher.time.sleep") as mock_sleep:
+            results = self.dispatcher.call_handlers_for_packet(
+                bundle.dgram, ("127.0.0.1", 1234)
+            )
+
+        self.assertEqual([], results)
+        mock_sleep.assert_not_called()
+
+    async def test_async_unmatched_future_bundle_does_not_sleep(self):
+        self.dispatcher.map("/other", lambda address, *args: None)
+        bundle_builder = OscBundleBuilder(time.time() + 3600.0)
+        bundle_builder.add_content(OscMessageBuilder("/unmatched").build())
+        bundle = bundle_builder.build()
+
+        with unittest.mock.patch(
+            "pythonosc.dispatcher.asyncio.sleep", new_callable=unittest.mock.AsyncMock
+        ) as mock_sleep:
+            results = await self.dispatcher.async_call_handlers_for_packet(
+                bundle.dgram, ("127.0.0.1", 1234)
+            )
+
+        self.assertEqual([], results)
+        mock_sleep.assert_not_called()
+
+    def test_matched_future_bundle_sleeps_when_strict_timing(self):
+        called = []
+        self.dispatcher.map("/matched", lambda address, *args: called.append(address))
+        bundle_builder = OscBundleBuilder(time.time() + 3600.0)
+        bundle_builder.add_content(OscMessageBuilder("/matched").build())
+        bundle = bundle_builder.build()
+
+        with unittest.mock.patch("pythonosc.dispatcher.time.sleep") as mock_sleep:
+            self.dispatcher.call_handlers_for_packet(bundle.dgram, ("127.0.0.1", 1234))
+
+        mock_sleep.assert_called_once()
+        self.assertGreater(mock_sleep.call_args.args[0], 0)
+        self.assertEqual(["/matched"], called)
+
+    async def test_async_matched_future_bundle_sleeps_when_strict_timing(self):
+        called = []
+
+        async def handler(address, *args):
+            called.append(address)
+
+        self.dispatcher.map("/matched", handler)
+        bundle_builder = OscBundleBuilder(time.time() + 3600.0)
+        bundle_builder.add_content(OscMessageBuilder("/matched").build())
+        bundle = bundle_builder.build()
+
+        with unittest.mock.patch(
+            "pythonosc.dispatcher.asyncio.sleep", new_callable=unittest.mock.AsyncMock
+        ) as mock_sleep:
+            await self.dispatcher.async_call_handlers_for_packet(
+                bundle.dgram, ("127.0.0.1", 1234)
+            )
+
+        mock_sleep.assert_awaited_once()
+        self.assertGreater(mock_sleep.await_args.args[0], 0)
+        self.assertEqual(["/matched"], called)
+
+    def test_default_handler_future_bundle_sleeps_when_strict_timing(self):
+        called = []
+        self.dispatcher.set_default_handler(
+            lambda address, *args: called.append(address)
+        )
+        bundle_builder = OscBundleBuilder(time.time() + 3600.0)
+        bundle_builder.add_content(OscMessageBuilder("/anything").build())
+        bundle = bundle_builder.build()
+
+        with unittest.mock.patch("pythonosc.dispatcher.time.sleep") as mock_sleep:
+            self.dispatcher.call_handlers_for_packet(bundle.dgram, ("127.0.0.1", 1234))
+
+        mock_sleep.assert_called_once()
+        self.assertEqual(["/anything"], called)
+
+    def test_bundle_skips_unmatched_future_and_dispatches_matched_immediate(self):
+        called = []
+        self.dispatcher.map("/matched", lambda address, *args: called.append(address))
+
+        outer = OscBundleBuilder(IMMEDIATELY)
+        outer.add_content(OscMessageBuilder("/matched").build())
+        inner_future = OscBundleBuilder(time.time() + 3600.0)
+        inner_future.add_content(OscMessageBuilder("/unmatched").build())
+        outer.add_content(inner_future.build())
+        bundle = outer.build()
+
+        with unittest.mock.patch("pythonosc.dispatcher.time.sleep") as mock_sleep:
+            self.dispatcher.call_handlers_for_packet(bundle.dgram, ("127.0.0.1", 1234))
+
+        mock_sleep.assert_not_called()
+        self.assertEqual(["/matched"], called)
 
 
 if __name__ == "__main__":

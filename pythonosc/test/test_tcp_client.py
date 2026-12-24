@@ -36,6 +36,37 @@ class TestTcpClient(unittest.TestCase):
             client.send_message("/", [])
         mock_socket.sendall.assert_called_once()
 
+    @mock.patch("socket.socket")
+    def test_receive_malformed_slip_resets_parser_and_raises(self, mock_socket_ctor):
+        msg = osc_message_builder.OscMessageBuilder("/ok").build()
+        valid_frame = slip.encode(msg.dgram)
+        mock_socket = mock_socket_ctor.return_value
+        mock_socket.recv.side_effect = [b"\xc0\xdb\x00\xc0", valid_frame, b""]
+
+        with tcp_client.TCPClient("127.0.0.1", 31337) as client:
+            with self.assertRaises(slip.ProtocolError):
+                client.receive()
+            self.assertEqual(client._parser.remaining, b"")
+            self.assertEqual(client.receive(), [msg.dgram])
+
+    @mock.patch("socket.socket")
+    def test_receive_oversized_frame_resets_parser_and_raises(self, mock_socket_ctor):
+        msg = osc_message_builder.OscMessageBuilder("/ok").build()
+        valid_frame = slip.encode(msg.dgram)
+        mock_socket = mock_socket_ctor.return_value
+        mock_socket.recv.side_effect = [
+            b"\xc0partial",
+            b"a" * (1048576 + 1),
+            valid_frame,
+            b"",
+        ]
+
+        with tcp_client.TCPClient("127.0.0.1", 31337) as client:
+            with self.assertRaises(ValueError):
+                client.receive()
+            self.assertEqual(client._parser.remaining, b"")
+            self.assertEqual(client.receive(), [msg.dgram])
+
 
 class TestAsyncTcpClient(unittest.IsolatedAsyncioTestCase):
     @mock.patch("asyncio.open_connection")
@@ -64,6 +95,48 @@ class TestAsyncTcpClient(unittest.IsolatedAsyncioTestCase):
         async with tcp_client.AsyncSimpleTCPClient("::1", 31337) as client:
             await client.send_message("/address", 1)
         self.assertTrue(mock_writer.write.called)
+
+    @mock.patch("asyncio.open_connection")
+    async def test_receive_malformed_slip_resets_parser_and_raises(
+        self, mock_open_conn
+    ):
+        msg = osc_message_builder.OscMessageBuilder("/ok").build()
+        valid_frame = slip.encode(msg.dgram)
+        mock_reader = mock.Mock()
+        mock_reader.read = mock.AsyncMock(
+            side_effect=[b"\xc0\xdb\x00\xc0", valid_frame, b""]
+        )
+        mock_writer = mock.Mock()
+        mock_writer.drain = mock.AsyncMock()
+        mock_writer.wait_closed = mock.AsyncMock()
+        mock_open_conn.return_value = (mock_reader, mock_writer)
+
+        async with tcp_client.AsyncTCPClient("127.0.0.1", 31337) as client:
+            with self.assertRaises(slip.ProtocolError):
+                await client.receive()
+            self.assertEqual(client._parser.remaining, b"")
+            self.assertEqual(await client.receive(), [msg.dgram])
+
+    @mock.patch("asyncio.open_connection")
+    async def test_receive_oversized_frame_resets_parser_and_raises(
+        self, mock_open_conn
+    ):
+        msg = osc_message_builder.OscMessageBuilder("/ok").build()
+        valid_frame = slip.encode(msg.dgram)
+        mock_reader = mock.Mock()
+        mock_reader.read = mock.AsyncMock(
+            side_effect=[b"\xc0partial", b"a" * (1048576 + 1), valid_frame, b""]
+        )
+        mock_writer = mock.Mock()
+        mock_writer.drain = mock.AsyncMock()
+        mock_writer.wait_closed = mock.AsyncMock()
+        mock_open_conn.return_value = (mock_reader, mock_writer)
+
+        async with tcp_client.AsyncTCPClient("127.0.0.1", 31337) as client:
+            with self.assertRaises(ValueError):
+                await client.receive()
+            self.assertEqual(client._parser.remaining, b"")
+            self.assertEqual(await client.receive(), [msg.dgram])
 
     @mock.patch("asyncio.open_connection")
     async def test_receive_timeout_returns_collected_messages(self, mock_open_conn):
