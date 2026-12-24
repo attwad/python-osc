@@ -36,6 +36,7 @@ import os
 import socket
 import socketserver
 import sys
+from contextlib import suppress
 from typing import Tuple
 
 from pythonosc import osc_message_builder
@@ -211,9 +212,12 @@ class AsyncOSCTCPServer:
             await server.serve_forever()
 
     async def stop(self) -> None:
-        if self._server is not None:
-            self._server.close()
-            await self._server.wait_closed()
+        if self._server is None:
+            return
+        server = self._server
+        self._server = None
+        server.close()
+        await server.wait_closed()
 
     async def handle(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
@@ -222,9 +226,11 @@ class AsyncOSCTCPServer:
             await self._handle(reader, writer)
         finally:
             if writer.can_write_eof():
-                writer.write_eof()
+                with suppress(OSError):
+                    writer.write_eof()
             writer.close()
-            await writer.wait_closed()
+            with suppress(OSError):
+                await writer.wait_closed()
 
     async def _handle(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter

@@ -405,6 +405,35 @@ class TestAsync1_1Handler(unittest.IsolatedAsyncioTestCase):
             b"\xc0/SYNC\00\00\00,isf\x00\x00\x00\x00\x00\x00\x00\x012\x00\x00\x00@@\x00\x00\xc0"
         )
 
+    async def test_stop_before_start_is_safe(self):
+        await self.server.stop()
+        async with osc_tcp_server.AsyncOSCTCPServer("127.0.0.1", 8008, self.dispatcher):
+            pass
+
+    @mock.patch("asyncio.start_server", side_effect=OSError("address in use"))
+    async def test_aexit_after_failed_start_does_not_mask_error(
+        self, _mock_start_server
+    ):
+        with self.assertRaises(OSError):
+            async with osc_tcp_server.AsyncOSCTCPServer(
+                "127.0.0.1", 8008, self.dispatcher
+            ) as server:
+                await server.start()
+
+    async def test_handle_suppresses_oserror_on_abrupt_disconnect(self):
+        self.mock_reader.read.side_effect = [b""]
+        self.mock_writer.can_write_eof.return_value = True
+        self.mock_writer.write_eof.side_effect = ConnectionResetError("peer reset")
+        self.mock_writer.wait_closed.side_effect = BrokenPipeError("broken pipe")
+
+        await osc_tcp_server.AsyncOSCTCPServer.handle(
+            self.server, self.mock_reader, self.mock_writer
+        )
+
+        self.mock_writer.write_eof.assert_called_once()
+        self.mock_writer.close.assert_called_once()
+        self.mock_writer.wait_closed.assert_awaited_once()
+
     async def test_malformed_slip_frame_closes_cleanly(self):
         self.dispatcher.map("/SYNC", self.mock_meth)
         self.mock_reader.read.side_effect = [
