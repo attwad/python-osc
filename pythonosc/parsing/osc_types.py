@@ -120,6 +120,8 @@ def get_int(dgram: bytes, start_index: int) -> Tuple[int, int]:
       ParseError if the datagram could not be parsed.
     """
     try:
+        if start_index < 0:
+            raise ParseError("start_index < 0")
         if len(dgram[start_index:]) < _INT_DGRAM_LEN:
             raise ParseError("Datagram is too short")
         return (
@@ -176,6 +178,8 @@ def get_int64(dgram: bytes, start_index: int) -> Tuple[int, int]:
       ParseError if the datagram could not be parsed.
     """
     try:
+        if start_index < 0:
+            raise ParseError("start_index < 0")
         if len(dgram[start_index:]) < _INT64_DGRAM_LEN:
             raise ParseError("Datagram is too short")
         return (
@@ -200,6 +204,8 @@ def get_uint64(dgram: bytes, start_index: int) -> Tuple[int, int]:
       ParseError if the datagram could not be parsed.
     """
     try:
+        if start_index < 0:
+            raise ParseError("start_index < 0")
         if len(dgram[start_index:]) < _UINT64_DGRAM_LEN:
             raise ParseError("Datagram is too short")
         return (
@@ -227,6 +233,8 @@ def get_timetag(dgram: bytes, start_index: int) -> Tuple[Tuple[datetime, int], i
       ParseError if the datagram could not be parsed.
     """
     try:
+        if start_index < 0:
+            raise ParseError("start_index < 0")
         if len(dgram[start_index:]) < _TIMETAG_DGRAM_LEN:
             raise ParseError("Datagram is too short")
 
@@ -268,6 +276,8 @@ def get_float(dgram: bytes, start_index: int) -> Tuple[float, int]:
       ParseError if the datagram could not be parsed.
     """
     try:
+        if start_index < 0:
+            raise ParseError("start_index < 0")
         if len(dgram[start_index:]) < _FLOAT_DGRAM_LEN:
             # Noticed that Reaktor doesn't send the last bunch of \x00 needed to make
             # the float representation complete in some cases, thus we pad here to
@@ -307,6 +317,8 @@ def get_double(dgram: bytes, start_index: int) -> Tuple[float, int]:
       ParseError if the datagram could not be parsed.
     """
     try:
+        if start_index < 0:
+            raise ParseError("start_index < 0")
         if len(dgram[start_index:]) < _DOUBLE_DGRAM_LEN:
             raise ParseError("Datagram is too short")
         return (
@@ -384,6 +396,8 @@ def get_date(dgram: bytes, start_index: int) -> Tuple[float, int]:
     Raises:
       ParseError if the datagram could not be parsed.
     """
+    if start_index < 0:
+        raise ParseError("start_index < 0")
     # Check for the special case first.
     if dgram[start_index : start_index + _TIMETAG_DGRAM_LEN] == ntp.IMMEDIATELY:
         return IMMEDIATELY, start_index + _TIMETAG_DGRAM_LEN
@@ -430,6 +444,8 @@ def get_rgba(dgram: bytes, start_index: int) -> Tuple[int, int]:
       ParseError if the datagram could not be parsed.
     """
     try:
+        if start_index < 0:
+            raise ParseError("start_index < 0")
         if len(dgram[start_index:]) < _INT_DGRAM_LEN:
             raise ParseError("Datagram is too short")
         return (
@@ -472,6 +488,8 @@ def get_midi(dgram: bytes, start_index: int) -> Tuple[MidiPacket, int]:
       ParseError if the datagram could not be parsed.
     """
     try:
+        if start_index < 0:
+            raise ParseError("start_index < 0")
         if len(dgram[start_index:]) < _INT_DGRAM_LEN:
             raise ParseError("Datagram is too short")
         val = struct.unpack(">I", dgram[start_index : start_index + _INT_DGRAM_LEN])[0]

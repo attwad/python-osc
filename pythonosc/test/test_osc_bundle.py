@@ -172,6 +172,18 @@ class TestOscBundle(unittest.TestCase):
                 with self.assertRaises(osc_bundle.ParseError):
                     osc_bundle.OscBundle(dgram)
 
+    def test_rejects_missing_bundle_prefix(self):
+        invalid_dgrams = [
+            b"NOTABUND\x00\x00\x00\x00\x00\x00\x00\x01",
+            b"",
+            b"#bundle",
+            b"/SYNC\x00\x00\x00,f\x00\x00?\x00\x00\x00",
+        ]
+        for dgram in invalid_dgrams:
+            with self.subTest(dgram=dgram):
+                with self.assertRaises(osc_bundle.ParseError):
+                    osc_bundle.OscBundle(dgram)
+
 
 if __name__ == "__main__":
     unittest.main()

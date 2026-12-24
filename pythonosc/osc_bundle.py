@@ -33,6 +33,8 @@ class OscBundle(object):
                 f"Bundle nesting depth exceeds maximum of {MAX_BUNDLE_DEPTH}"
             )
         # Interesting stuff starts after the initial b"#bundle\x00".
+        if not OscBundle.dgram_is_bundle(dgram):
+            raise ParseError("Datagram is not a valid OSC bundle")
         self._dgram = dgram
         index = len(_BUNDLE_PREFIX)
         try:
