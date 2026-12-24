@@ -203,6 +203,67 @@ class TestDispatcher(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             self.dispatcher.unmap("/unmap/exception", handlerobj)
 
+    def test_unmap_last_handler_removes_entry_and_uses_default_handler(self):
+        called = []
+
+        def default_handler(address, *args):
+            called.append(("default", address))
+
+        def first_handler(address, *args):
+            called.append(("first", address))
+
+        def second_handler(address, *args):
+            called.append(("second", address))
+
+        self.dispatcher.set_default_handler(default_handler)
+        self.dispatcher.map("/foo", first_handler)
+        self.dispatcher.map("/foo", second_handler)
+
+        self.dispatcher.unmap("/foo", first_handler)
+        self.assertIn("/foo", self.dispatcher._map)
+        self.sortAndAssertSequenceEqual(
+            [Handler(second_handler, [])], self.dispatcher.handlers_for_address("/foo")
+        )
+
+        self.dispatcher.unmap("/foo", second_handler)
+        self.assertNotIn("/foo", self.dispatcher._map)
+        self.sortAndAssertSequenceEqual(
+            [Handler(default_handler, [])], self.dispatcher.handlers_for_address("/foo")
+        )
+
+        msg = OscMessageBuilder("/foo").build()
+        self.dispatcher.call_handlers_for_packet(msg.dgram, ("127.0.0.1", 1234))
+        self.assertEqual([("default", "/foo")], called)
+
+    def test_failed_unmap_does_not_insert_entry_or_block_default_handler(self):
+        def default_handler(address, *args):
+            pass
+
+        def dummyhandler():
+            pass
+
+        self.dispatcher.set_default_handler(default_handler)
+        with self.assertRaises(ValueError):
+            self.dispatcher.unmap("/never_mapped", dummyhandler)
+
+        self.assertNotIn("/never_mapped", self.dispatcher._map)
+        self.sortAndAssertSequenceEqual(
+            [Handler(default_handler, [])],
+            self.dispatcher.handlers_for_address("/never_mapped"),
+        )
+
+    def test_empty_handler_list_falls_back_to_default_handler(self):
+        def default_handler(address, *args):
+            pass
+
+        self.dispatcher.set_default_handler(default_handler)
+        self.dispatcher._map["/empty"] = []
+
+        self.sortAndAssertSequenceEqual(
+            [Handler(default_handler, [])],
+            self.dispatcher.handlers_for_address("/empty"),
+        )
+
     def test_handlers_for_address_wildcard_no_partial_match(self):
         self.dispatcher.map("/qwer/*/zxcv", 1)
         # Should not match
