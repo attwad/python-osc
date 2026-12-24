@@ -293,11 +293,6 @@ class TestAsync1_1Handler(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         super().setUp()
         self.dispatcher = dispatcher.Dispatcher()
-        # We do not want to create real UDP connections during unit tests.
-        self.server = unittest.mock.Mock(
-            spec=osc_tcp_server.BlockingOSCTCPServer,
-            dispatcher=self.dispatcher,
-        )
         self.client_address = ("127.0.0.1", 8080)
         self.mock_writer = mock.Mock()
         self.mock_writer.close = mock.Mock()

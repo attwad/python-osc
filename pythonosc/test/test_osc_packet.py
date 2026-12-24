@@ -1,8 +1,6 @@
 import unittest
 
-from pythonosc import osc_bundle
-from pythonosc import osc_message
-from pythonosc import osc_packet
+from pythonosc import osc_bundle, osc_message, osc_packet
 
 _DGRAM_TWO_MESSAGES_IN_BUNDLE = (
     b"#bundle\x00"

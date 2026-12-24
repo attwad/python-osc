@@ -6,8 +6,8 @@ received packets.
 
 import argparse
 
-from pythonosc.dispatcher import Dispatcher
 from pythonosc import osc_server
+from pythonosc.dispatcher import Dispatcher
 
 
 def echo_handler(client_addr, unused_addr, args):

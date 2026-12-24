@@ -1,7 +1,7 @@
 """Empty strings are arguments; omitted values and empty iterables are not."""
 
 import unittest
-from typing import Iterable
+from collections.abc import Iterable
 from unittest import mock
 
 from pythonosc import tcp_client, udp_client

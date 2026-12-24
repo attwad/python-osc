@@ -5,7 +5,11 @@ from struct import pack, unpack_from
 
 from pythonosc.parsing.slip import (
     END,
+)
+from pythonosc.parsing.slip import (
     decode as slip_decode,
+)
+from pythonosc.parsing.slip import (
     encode as slip_encode,
 )
 

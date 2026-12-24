@@ -3,7 +3,6 @@
 import datetime
 import struct
 import time
-
 from typing import NamedTuple
 
 # 63 zero bits followed by a one in the least signifigant bit is a special
@@ -21,13 +20,9 @@ _NTP_EPOCH = datetime.date(1900, 1, 1)
 _NTP_DELTA = (_SYSTEM_EPOCH - _NTP_EPOCH).days * 24 * 3600
 
 
-Timestamp = NamedTuple(
-    "Timestamp",
-    [
-        ("seconds", int),
-        ("fraction", int),
-    ],
-)
+class Timestamp(NamedTuple):
+    seconds: int
+    fraction: int
 
 
 class NtpError(Exception):
@@ -46,7 +41,7 @@ def ntp_to_system_time(timestamp: bytes) -> float:
     try:
         ts = struct.unpack(">Q", timestamp)[0]
     except Exception as e:
-        raise NtpError(e)
+        raise NtpError(e) from e
     return ts * _NTP_TIMESTAMP_TO_SECONDS - _NTP_DELTA
 
 
@@ -61,7 +56,7 @@ def system_time_to_ntp(seconds: float) -> bytes:
             ntp_fraction = 0
         return struct.pack(">II", ntp_seconds, ntp_fraction)
     except (TypeError, ValueError, OverflowError, struct.error) as e:
-        raise NtpError(e)
+        raise NtpError(e) from e
 
 
 def ntp_time_to_system_epoch(seconds: float) -> float:

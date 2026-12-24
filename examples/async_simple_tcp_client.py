@@ -19,7 +19,7 @@ async def get_messages(client):
 
 
 async def send_messages(client):
-    for x in range(10):
+    for _ in range(10):
         r = random.random()
         print(f"Sending /filter {r}")
         await client.send_message("/filter", r)

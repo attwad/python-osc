@@ -1,8 +1,7 @@
 import unittest
+from datetime import datetime
 
 from pythonosc import osc_message
-
-from datetime import datetime
 
 # Datagrams sent by Reaktor 5.8 by Native Instruments (c).
 _DGRAM_KNOB_ROTATES = b"/FB\x00,f\x00\x00>xca=q"

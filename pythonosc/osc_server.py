@@ -4,15 +4,16 @@ import asyncio
 import os
 import socket
 import socketserver
+from collections.abc import Coroutine
 from socket import socket as _socket
-from typing import Any, Coroutine, Tuple, Union, cast
+from typing import Any, cast
 
 from pythonosc import osc_bundle, osc_message
 from pythonosc.dispatcher import Dispatcher
 from pythonosc.osc_message_builder import build_msg
 
-_RequestType = Union[_socket, Tuple[bytes, _socket]]
-_AddressType = Union[Tuple[str, int], str]
+_RequestType = _socket | tuple[bytes, _socket]
+_AddressType = tuple[str, int] | str
 
 
 class _UDPHandler(socketserver.BaseRequestHandler):
@@ -64,7 +65,7 @@ class OSCUDPServer(socketserver.UDPServer):
 
     def __init__(
         self,
-        server_address: Tuple[str, int],
+        server_address: tuple[str, int],
         dispatcher: Dispatcher,
         bind_and_activate: bool = True,
         timeout: float | None = None,
@@ -155,9 +156,9 @@ class AsyncIOOSCUDPServer:
 
     def __init__(
         self,
-        server_address: Tuple[str, int],
+        server_address: tuple[str, int],
         dispatcher: Dispatcher,
-        loop: asyncio.BaseEventLoop,
+        loop: asyncio.AbstractEventLoop,
     ) -> None:
         """Initialize
 
@@ -191,7 +192,7 @@ class AsyncIOOSCUDPServer:
             self.transport = cast(asyncio.DatagramTransport, transport)
 
         async def _handle_datagram(
-            self, data: bytes, client_address: Tuple[str, int]
+            self, data: bytes, client_address: tuple[str, int]
         ) -> None:
             resp = await self.dispatcher.async_call_handlers_for_packet(
                 data, client_address
@@ -205,7 +206,7 @@ class AsyncIOOSCUDPServer:
                 self.transport.sendto(msg.dgram, client_address)
 
         def datagram_received(
-            self, data: bytes, client_address: Tuple[str, int]
+            self, data: bytes, client_address: tuple[str, int]
         ) -> None:
             if self._closing:
                 return
@@ -230,7 +231,7 @@ class AsyncIOOSCUDPServer:
     def create_serve_endpoint(
         self,
     ) -> Coroutine[
-        Any, Any, Tuple[asyncio.transports.BaseTransport, asyncio.DatagramProtocol]
+        Any, Any, tuple[asyncio.transports.BaseTransport, asyncio.DatagramProtocol]
     ]:
         """Creates a datagram endpoint and registers it with event loop as coroutine.
 

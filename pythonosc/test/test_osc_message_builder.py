@@ -147,7 +147,7 @@ class TestOscMessageBuilder(unittest.TestCase):
         self.assertEqual(msg.dgram, b"/nil\x00\x00\x00\x00,N\x00\x00")
 
     def test_add_arg_array_type_validation(self):
-        invalid_cases = [
+        invalid_cases: list[tuple[object, object]] = [
             ([1, 2], []),
             ([], ["i"]),
             ([1, 2], ["i"]),
@@ -163,12 +163,13 @@ class TestOscMessageBuilder(unittest.TestCase):
             with self.subTest(value=value, arg_type=arg_type):
                 builder = osc_message_builder.OscMessageBuilder("/test")
                 with self.assertRaises(ValueError):
-                    builder.add_arg(value, arg_type)
+                    builder.add_arg(value, arg_type)  # type: ignore[arg-type]
                 # Failed add_arg should not leave partial/corrupted args behind.
                 self.assertEqual([], builder.args)
 
     def test_add_arg_empty_array(self):
-        for arg_type in (None, []):
+        arg_types: tuple[list[object] | None, ...] = (None, [])
+        for arg_type in arg_types:
             with self.subTest(arg_type=arg_type):
                 builder = osc_message_builder.OscMessageBuilder("/test")
                 builder.add_arg([], arg_type)

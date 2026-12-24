@@ -1,8 +1,8 @@
 """UDP Clients for sending OSC messages to an OSC server"""
 
 import socket
-from collections.abc import Iterable
-from typing import Generator, Union
+from collections.abc import Generator, Iterable
+from typing import Self
 
 from pythonosc.dispatcher import Dispatcher
 from pythonosc.osc_bundle import OscBundle
@@ -10,7 +10,7 @@ from pythonosc.osc_message import OscMessage
 from pythonosc.osc_message_builder import ArgValue, build_msg
 
 
-class UDPClient(object):
+class UDPClient:
     """OSC client to send :class:`OscMessage` or :class:`OscBundle` via UDP"""
 
     def __init__(
@@ -64,7 +64,7 @@ class UDPClient(object):
         self._address = address
         self._port = port
 
-    def __enter__(self) -> "UDPClient":
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(
@@ -76,7 +76,7 @@ class UDPClient(object):
         """Close the socket"""
         self._sock.close()
 
-    def send(self, content: Union[OscMessage, OscBundle]) -> None:
+    def send(self, content: OscMessage | OscBundle) -> None:
         """Sends an :class:`OscMessage` or :class:`OscBundle` via UDP
 
         Args:
@@ -101,7 +101,7 @@ class UDPClient(object):
         try:
             # Receive complete UDP datagrams, a smaller buffer would truncate them.
             return self._sock.recv(65535)
-        except (TimeoutError, socket.timeout, BlockingIOError):
+        except (TimeoutError, BlockingIOError):
             return b""
         finally:
             if timeout is not None:
@@ -115,7 +115,7 @@ class SimpleUDPClient(UDPClient):
     """Simple OSC client that automatically builds :class:`OscMessage` from arguments"""
 
     def send_message(
-        self, address: str, value: Union[ArgValue, Iterable[ArgValue]] = ()
+        self, address: str, value: ArgValue | Iterable[ArgValue] = ()
     ) -> None:
         """Build :class:`OscMessage` from arguments and send to server
 

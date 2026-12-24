@@ -1,7 +1,6 @@
 import unittest
 
-from pythonosc import osc_message
-from pythonosc import osc_bundle
+from pythonosc import osc_bundle, osc_message
 from pythonosc.parsing import osc_types
 
 _DGRAM_KNOB_ROTATES_BUNDLE = (

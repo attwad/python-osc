@@ -23,9 +23,12 @@ _SIMPLE_MSG_NO_PARAMS = b"/SYNC\x00\x00\x00"
 
 class TestOscServer(unittest.TestCase):
     def test_is_valid_request(self):
-        self.assertTrue(osc_server._is_valid_request((b"#bundle\x00foobar",)))
-        self.assertTrue(osc_server._is_valid_request((b"/address/1/2/3,foobar",)))
-        self.assertFalse(osc_server._is_valid_request((b"",)))
+        mock_sock = unittest.mock.Mock(spec=socket.socket)
+        self.assertTrue(osc_server._is_valid_request((b"#bundle\x00foobar", mock_sock)))
+        self.assertTrue(
+            osc_server._is_valid_request((b"/address/1/2/3,foobar", mock_sock))
+        )
+        self.assertFalse(osc_server._is_valid_request((b"", mock_sock)))
 
 
 class TestUDPHandler(unittest.TestCase):
@@ -138,9 +141,11 @@ class TestOscUdpServer(unittest.TestCase):
         for packet in (message, bundle):
             with self.subTest(packet=type(packet).__name__):
                 # Model recvfrom's truncation when its buffer is too small.
-                mock_socket_ctor.return_value.recvfrom.side_effect = lambda size: (
-                    packet.dgram[:size],
-                    client_address,
+                mock_socket_ctor.return_value.recvfrom.side_effect = (
+                    lambda size, dgram=packet.dgram: (
+                        dgram[:size],
+                        client_address,
+                    )
                 )
                 callback = unittest.mock.Mock(return_value=None)
                 dispatch = dispatcher.Dispatcher()
@@ -401,6 +406,7 @@ class TestAsyncIOOSCUDPServer(unittest.IsolatedAsyncioTestCase):
             ("127.0.0.1", 9999),
         )
         await asyncio.wait_for(done.wait(), timeout=2.0)
+        assert isinstance(protocol, osc_server.AsyncIOOSCUDPServer._OSCProtocolFactory)
         await asyncio.gather(*list(protocol._tasks))
         await asyncio.sleep(0)
         self.assertEqual(received, [("/wired", 123)])

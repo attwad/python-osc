@@ -37,7 +37,6 @@ import socket
 import socketserver
 import sys
 from contextlib import suppress
-from typing import Tuple
 
 from pythonosc import osc_message_builder
 from pythonosc.dispatcher import Dispatcher
@@ -113,7 +112,7 @@ class OSCTCPServer(socketserver.TCPServer):
 
     def __init__(
         self,
-        server_address: Tuple[str | bytes | bytearray, int],
+        server_address: tuple[str | bytes | bytearray, int],
         dispatcher: Dispatcher,
         mode: str = MODE_1_1,
         family: socket.AddressFamily | None = None,

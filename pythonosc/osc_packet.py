@@ -4,24 +4,20 @@ It lets you access easily to OscMessage and OscBundle instances in the packet.
 """
 
 import time
+from collections.abc import Iterator
+from typing import Any, NamedTuple
 
+from pythonosc import osc_bundle, osc_message
 from pythonosc.parsing import osc_types
-from pythonosc import osc_bundle
-from pythonosc import osc_message
 
-from typing import Any, Iterator, List, NamedTuple, Tuple
 
 # A namedtuple as returned my the _timed_msg_of_bundle function.
 # 1) the system time at which the message should be executed
 #    in seconds since the epoch.
 # 2) the actual message.
-TimedMessage = NamedTuple(
-    "TimedMessage",
-    [
-        ("time", float),
-        ("message", osc_message.OscMessage),
-    ],
-)
+class TimedMessage(NamedTuple):
+    time: float
+    message: osc_message.OscMessage
 
 
 class ParseError(Exception):
@@ -32,12 +28,12 @@ def _timed_msg_of_bundle(
     bundle: osc_bundle.OscBundle,
     now: float,
     max_depth: int = osc_bundle.MAX_BUNDLE_DEPTH,
-) -> List[TimedMessage]:
+) -> list[TimedMessage]:
     """Returns messages contained in nested bundles as a list of TimedMessage."""
     if max_depth <= 0:
         raise ParseError(f"Bundle nesting depth exceeds maximum of {max_depth}")
-    msgs: List[TimedMessage] = []
-    stack: List[Tuple[Iterator[Any], float, int]] = [
+    msgs: list[TimedMessage] = []
+    stack: list[tuple[Iterator[Any], float, int]] = [
         (iter(bundle), bundle.timestamp, 0)
     ]
     while stack:
@@ -60,7 +56,7 @@ def _timed_msg_of_bundle(
     return msgs
 
 
-class OscPacket(object):
+class OscPacket:
     """Unit of transmission of the OSC protocol.
 
     Any application that sends OSC Packets is an OSC Client.
@@ -91,9 +87,9 @@ class OscPacket(object):
                     "OSC Packet should at least contain an OscMessage or an OscBundle."
                 )
         except (osc_bundle.ParseError, osc_message.ParseError) as pe:
-            raise ParseError(f"Could not parse packet {pe}")
+            raise ParseError(f"Could not parse packet {pe}") from pe
 
     @property
-    def messages(self) -> List[TimedMessage]:
+    def messages(self) -> list[TimedMessage]:
         """Returns asc-time-sorted TimedMessages of the messages in this packet."""
         return self._messages
