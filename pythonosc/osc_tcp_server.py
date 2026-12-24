@@ -31,6 +31,7 @@ loop.run_forever()
 """
 
 import asyncio
+import logging
 import os
 import socket
 import socketserver
@@ -39,12 +40,15 @@ from typing import Tuple
 
 from pythonosc import osc_message_builder
 from pythonosc.dispatcher import Dispatcher
+from pythonosc.parsing import slip
 from pythonosc.parsing.framing import (
     BINARY_LENGTH_FRAMING,
     SLIP_FRAMING,
     Framing,
     FramingParser,
 )
+
+logger = logging.getLogger(__name__)
 
 MODE_1_0 = "1.0"
 MODE_1_1 = "1.1"
@@ -79,7 +83,17 @@ class TCPHandler(socketserver.BaseRequestHandler):
         parser = FramingParser(self.server.framing)
 
         while chunk := self.request.recv(16384):
-            for p in parser.feed(chunk):
+            try:
+                packets = parser.feed(chunk)
+            except (slip.ProtocolError, ValueError) as exc:
+                logger.warning(
+                    "Closing TCP connection from %s due to framing error: %s",
+                    self.client_address,
+                    exc,
+                )
+                return
+
+            for p in packets:
                 resp = self.server.dispatcher.call_handlers_for_packet(
                     p, self.client_address
                 )
@@ -169,8 +183,10 @@ class AsyncOSCTCPServer:
         mode: str = MODE_1_1,
     ) -> None:
         """
-        :param server_address: tuple of (IP address to bind to, port)
+        :param server_address: IP address or hostname to bind to
+        :param port: TCP port number to bind to
         :param dispatcher: a pythonosc.dispatcher.Dispatcher
+        :param mode: OSC framing mode ("1.0" for length-prefixed, "1.1" for SLIP)
         """
         self._port = port
         self._server_address = server_address
@@ -220,7 +236,17 @@ class AsyncOSCTCPServer:
             client_address = sock.getpeername()
 
         while chunk := await reader.read(16384):
-            for p in parser.feed(chunk):
+            try:
+                packets = parser.feed(chunk)
+            except (slip.ProtocolError, ValueError) as exc:
+                logger.warning(
+                    "Closing async TCP connection from %s due to framing error: %s",
+                    client_address,
+                    exc,
+                )
+                return
+
+            for p in packets:
                 result = await self.dispatcher.async_call_handlers_for_packet(
                     p, client_address
                 )
