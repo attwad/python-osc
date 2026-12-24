@@ -199,6 +199,18 @@ class OscMessageBuilder(object):
             raise BuildError(f"Could not build the message: {be}")
 
 
+def _is_midi_packet(value: Any) -> bool:
+    """Return True if value is a 4-tuple of byte integers representing a MIDI packet."""
+    return (
+        isinstance(value, tuple)
+        and len(value) == 4
+        and all(
+            isinstance(part, int) and not isinstance(part, bool) and 0 <= part <= 255
+            for part in value
+        )
+    )
+
+
 def build_msg(
     address: str, value: Union[ArgValue, Iterable[ArgValue]] = ()
 ) -> osc_message.OscMessage:
@@ -206,10 +218,17 @@ def build_msg(
 
     Omit the value or pass an empty iterable for a message with no arguments.
     An explicitly supplied empty string is retained as a string argument.
+    A 4-tuple of byte integers ``(port_id, status, data1, data2)`` (each in
+    ``0..255``) is treated as a single OSC MIDI (``m``) argument; pass a list
+    (e.g. ``[1, 2, 3, 4]``) to send four separate integer arguments instead.
     """
     builder = OscMessageBuilder(address=address)
     values: Iterable[Any]
-    if not isinstance(value, Iterable) or isinstance(value, (str, bytes)):
+    if (
+        not isinstance(value, Iterable)
+        or isinstance(value, (str, bytes))
+        or _is_midi_packet(value)
+    ):
         values = [value]
     else:
         values = value
