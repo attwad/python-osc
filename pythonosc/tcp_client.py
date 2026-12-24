@@ -58,12 +58,21 @@ class TCPClient:
         self.socket.sendall(self._framing.encode(content.dgram))
 
     def receive(self, timeout: float | None = None) -> List[bytes]:
-        messages = []
+        """Receive one or more complete OSC datagrams from the TCP stream.
+
+        Returns as soon as at least one complete framed message has been decoded,
+        or an empty list on timeout or EOF.
+
+        Args:
+            timeout: Timeout in seconds for socket operations. Defaults to the
+                client timeout when ``None``.
+        """
+        messages: List[bytes] = []
         effective_timeout = timeout if timeout is not None else self._timeout
         self.socket.settimeout(effective_timeout)
 
         with suppress(TimeoutError):
-            while chunk := self.socket.recv(16384):
+            while not messages and (chunk := self.socket.recv(16384)):
                 messages.extend(self._parser.feed(chunk))
 
         return messages
@@ -169,11 +178,22 @@ class AsyncTCPClient:
         return asyncio.wait_for(self.reader.read(16384), timeout)
 
     async def receive(self, timeout: float | None = None) -> List[bytes]:
-        messages = []
+        """Receive one or more complete OSC datagrams asynchronously from the TCP stream.
+
+        Returns as soon as at least one complete framed message has been decoded,
+        or an empty list on timeout or EOF.
+
+        Args:
+            timeout: Timeout in seconds for read operations. Defaults to the
+                client timeout when ``None``.
+        """
+        messages: List[bytes] = []
         effective_timeout = timeout if timeout is not None else self._timeout
 
         with suppress(TimeoutError):
-            while chunk := await self._read_with_timeout(effective_timeout):
+            while not messages and (
+                chunk := await self._read_with_timeout(effective_timeout)
+            ):
                 messages.extend(self._parser.feed(chunk))
 
         return messages
