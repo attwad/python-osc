@@ -30,23 +30,26 @@ loop.run_forever()
 
 """
 
-# mypy: disable-error-code="attr-defined"
-
 import asyncio
-from contextlib import suppress
+import logging
 import os
 import socket
 import socketserver
+import sys
+from contextlib import suppress
 from typing import Tuple
 
 from pythonosc import osc_message_builder
 from pythonosc.dispatcher import Dispatcher
+from pythonosc.parsing import slip
 from pythonosc.parsing.framing import (
     BINARY_LENGTH_FRAMING,
     SLIP_FRAMING,
     Framing,
     FramingParser,
 )
+
+logger = logging.getLogger(__name__)
 
 MODE_1_0 = "1.0"
 MODE_1_1 = "1.1"
@@ -81,7 +84,17 @@ class TCPHandler(socketserver.BaseRequestHandler):
         parser = FramingParser(self.server.framing)
 
         while chunk := self.request.recv(16384):
-            for p in parser.feed(chunk):
+            try:
+                packets = parser.feed(chunk)
+            except (slip.ProtocolError, ValueError) as exc:
+                logger.warning(
+                    "Closing TCP connection from %s due to framing error: %s",
+                    self.client_address,
+                    exc,
+                )
+                return
+
+            for p in packets:
                 resp = self.server.dispatcher.call_handlers_for_packet(
                     p, self.client_address
                 )
@@ -146,7 +159,7 @@ class ThreadingOSCTCPServer(socketserver.ThreadingMixIn, OSCTCPServer):
     """
 
 
-if hasattr(os, "fork"):
+if sys.platform != "win32" and hasattr(os, "fork"):
 
     class ForkingOSCTCPServer(socketserver.ForkingMixIn, OSCTCPServer):
         """Forking version of the OSC TCP server.
@@ -169,16 +182,18 @@ class AsyncOSCTCPServer:
         port: int,
         dispatcher: Dispatcher,
         mode: str = MODE_1_1,
-    ):
+    ) -> None:
         """
-        :param server_address: tuple of (IP address to bind to, port)
+        :param server_address: IP address or hostname to bind to
+        :param port: TCP port number to bind to
         :param dispatcher: a pythonosc.dispatcher.Dispatcher
+        :param mode: OSC framing mode ("1.0" for length-prefixed, "1.1" for SLIP)
         """
         self._port = port
         self._server_address = server_address
         self.dispatcher = dispatcher
         self.framing = get_framing(mode)
-        self._server: asyncio.AbstractServer | None = None
+        self._server: asyncio.Server | None = None
 
     async def __aenter__(self):
         return self
@@ -188,12 +203,13 @@ class AsyncOSCTCPServer:
 
     async def start(self) -> None:
         """creates a socket endpoint and registers it with our event loop"""
-        self._server = await asyncio.start_server(
+        server = await asyncio.start_server(
             self.handle, self._server_address, self._port
         )
+        self._server = server
 
-        async with self._server:
-            await self._server.serve_forever()
+        async with server:
+            await server.serve_forever()
 
     async def stop(self) -> None:
         if self._server is None:
@@ -226,7 +242,17 @@ class AsyncOSCTCPServer:
             client_address = sock.getpeername()
 
         while chunk := await reader.read(16384):
-            for p in parser.feed(chunk):
+            try:
+                packets = parser.feed(chunk)
+            except (slip.ProtocolError, ValueError) as exc:
+                logger.warning(
+                    "Closing async TCP connection from %s due to framing error: %s",
+                    client_address,
+                    exc,
+                )
+                return
+
+            for p in packets:
                 result = await self.dispatcher.async_call_handlers_for_packet(
                     p, client_address
                 )
