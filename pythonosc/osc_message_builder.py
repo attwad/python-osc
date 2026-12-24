@@ -103,17 +103,31 @@ class OscMessageBuilder:
         Raises:
           - ValueError: if the type is not supported.
         """
-        if arg_type and not self._valid_type(arg_type):
+        if arg_type is not None and not self._valid_type(arg_type):
             raise ValueError(
                 f"arg_type must be one of {self._SUPPORTED_ARG_TYPES}, or an array of valid types"
             )
-        if not arg_type:
+        if arg_type is None:
             arg_type = self._get_arg_type(arg_value)
         if isinstance(arg_type, list):
-            self._args.append((self.ARG_TYPE_ARRAY_START, None))
-            for v, t in zip(arg_value, arg_type, strict=True):  # type: ignore[arg-type]
-                self.add_arg(v, t)
-            self._args.append((self.ARG_TYPE_ARRAY_STOP, None))
+            if not isinstance(arg_value, (list, tuple)):
+                raise ValueError(
+                    "arg_value must be a list or tuple when arg_type is a list"
+                )
+            if len(arg_value) != len(arg_type):
+                raise ValueError(
+                    f"Length of arg_value ({len(arg_value)}) does not match "
+                    f"length of arg_type ({len(arg_type)})"
+                )
+            start_len = len(self._args)
+            try:
+                self._args.append((self.ARG_TYPE_ARRAY_START, None))
+                for v, t in zip(arg_value, arg_type, strict=True):
+                    self.add_arg(v, t)
+                self._args.append((self.ARG_TYPE_ARRAY_STOP, None))
+            except ValueError:
+                del self._args[start_len:]
+                raise
         else:
             self._args.append((arg_type, arg_value))
 
@@ -127,9 +141,8 @@ class OscMessageBuilder:
         Raises:
           - ValueError: if the type is not supported.
         """
-        arg_type: str | Any
         if isinstance(arg_value, str):
-            arg_type = self.ARG_TYPE_STRING
+            arg_type: str | Any = self.ARG_TYPE_STRING
         elif isinstance(arg_value, bytes):
             arg_type = self.ARG_TYPE_BLOB
         elif arg_value is True:
@@ -209,6 +222,18 @@ class OscMessageBuilder:
             raise BuildError(f"Could not build the message: {be}") from be
 
 
+def _is_midi_packet(value: Any) -> bool:
+    """Return True if value is a 4-tuple of byte integers representing a MIDI packet."""
+    return (
+        isinstance(value, tuple)
+        and len(value) == 4
+        and all(
+            isinstance(part, int) and not isinstance(part, bool) and 0 <= part <= 255
+            for part in value
+        )
+    )
+
+
 def build_msg(
     address: str, value: ArgValue | Iterable[ArgValue] = ()
 ) -> osc_message.OscMessage:
@@ -216,10 +241,17 @@ def build_msg(
 
     Omit the value or pass an empty iterable for a message with no arguments.
     An explicitly supplied empty string is retained as a string argument.
+    A 4-tuple of byte integers ``(port_id, status, data1, data2)`` (each in
+    ``0..255``) is treated as a single OSC MIDI (``m``) argument; pass a list
+    (e.g. ``[1, 2, 3, 4]``) to send four separate integer arguments instead.
     """
     builder = OscMessageBuilder(address=address)
     values: Iterable[Any]
-    if not isinstance(value, Iterable) or isinstance(value, (str, bytes)):
+    if (
+        not isinstance(value, Iterable)
+        or isinstance(value, (str, bytes))
+        or _is_midi_packet(value)
+    ):
         values = [value]
     else:
         values = value

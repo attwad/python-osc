@@ -1,8 +1,17 @@
+import asyncio
 import socket
+import time
 import unittest
 import unittest.mock
+import warnings
 
-from pythonosc import dispatcher, osc_bundle_builder, osc_message_builder, osc_server
+from pythonosc import (
+    dispatcher,
+    osc_bundle_builder,
+    osc_message,
+    osc_message_builder,
+    osc_server,
+)
 
 _SIMPLE_PARAM_INT_MSG = b"/SYNC\x00\x00\x00,i\x00\x00\x00\x00\x00\x04"
 
@@ -169,6 +178,239 @@ class TestOscUdpServer(unittest.TestCase):
             mock_getaddrinfo.return_value = [(socket.AF_INET6, None, None, None, None)]
             server = osc_server.OSCUDPServer(("::1", 0), dispatcher)
             self.assertEqual(server.address_family, socket.AF_INET6)
+
+
+class TestAsyncIOOSCUDPServer(unittest.IsolatedAsyncioTestCase):
+    async def test_async_handler_awaited_and_replies_sent(self):
+        disp = dispatcher.Dispatcher()
+        received = []
+        done = asyncio.Event()
+
+        async def async_handler(address, value):
+            await asyncio.sleep(0)
+            received.append((address, value))
+            done.set()
+            return ("/reply", value + 1)
+
+        disp.map("/async", async_handler)
+
+        loop = asyncio.get_running_loop()
+        protocol = osc_server.AsyncIOOSCUDPServer._OSCProtocolFactory(disp, loop)
+        transport = unittest.mock.Mock(spec=asyncio.DatagramTransport)
+        transport.is_closing.return_value = False
+        protocol.connection_made(transport)
+
+        msg = osc_message_builder.build_msg("/async", [41])
+        client_address = ("127.0.0.1", 9000)
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", RuntimeWarning)
+            protocol.datagram_received(msg.dgram, client_address)
+            await asyncio.wait_for(done.wait(), timeout=2.0)
+            await asyncio.gather(*list(protocol._tasks))
+            await asyncio.sleep(0)
+
+        runtime_warnings = [w for w in caught if issubclass(w.category, RuntimeWarning)]
+        self.assertEqual(runtime_warnings, [])
+        self.assertEqual(received, [("/async", 41)])
+        transport.sendto.assert_called_once()
+        sent_dgram, sent_addr = transport.sendto.call_args.args
+        self.assertEqual(sent_addr, client_address)
+        reply = osc_message.OscMessage(sent_dgram)
+        self.assertEqual(reply.address, "/reply")
+        self.assertEqual(reply.params, [42])
+        self.assertEqual(len(protocol._tasks), 0)
+
+    async def test_sync_handler_and_string_reply(self):
+        disp = dispatcher.Dispatcher()
+        done = asyncio.Event()
+
+        def sync_handler(address, *args):
+            done.set()
+            return "/ack"
+
+        disp.map("/sync", sync_handler)
+
+        loop = asyncio.get_running_loop()
+        protocol = osc_server.AsyncIOOSCUDPServer._OSCProtocolFactory(disp, loop)
+        transport = unittest.mock.Mock(spec=asyncio.DatagramTransport)
+        transport.is_closing.return_value = False
+        protocol.connection_made(transport)
+
+        msg = osc_message_builder.build_msg("/sync", [])
+        client_address = ("127.0.0.1", 9001)
+        protocol.datagram_received(msg.dgram, client_address)
+        await asyncio.wait_for(done.wait(), timeout=2.0)
+        await asyncio.gather(*list(protocol._tasks))
+
+        transport.sendto.assert_called_once()
+        sent_dgram, sent_addr = transport.sendto.call_args.args
+        self.assertEqual(sent_addr, client_address)
+        reply = osc_message.OscMessage(sent_dgram)
+        self.assertEqual(reply.address, "/ack")
+        self.assertEqual(reply.params, [])
+
+    async def test_scheduled_bundle_does_not_block_event_loop(self):
+        disp = dispatcher.Dispatcher(strict_timing=True)
+        events = []
+        delayed_done = asyncio.Event()
+        immediate_done = asyncio.Event()
+
+        async def delayed_handler(address, *args):
+            events.append("delayed")
+            delayed_done.set()
+
+        async def immediate_handler(address, *args):
+            events.append("immediate")
+            immediate_done.set()
+
+        disp.map("/delayed", delayed_handler)
+        disp.map("/immediate", immediate_handler)
+
+        loop = asyncio.get_running_loop()
+        protocol = osc_server.AsyncIOOSCUDPServer._OSCProtocolFactory(disp, loop)
+        transport = unittest.mock.Mock(spec=asyncio.DatagramTransport)
+        transport.is_closing.return_value = False
+        protocol.connection_made(transport)
+
+        bundle_builder = osc_bundle_builder.OscBundleBuilder(time.time() + 0.15)
+        bundle_builder.add_content(osc_message_builder.build_msg("/delayed", []))
+        delayed_bundle = bundle_builder.build()
+        immediate_msg = osc_message_builder.build_msg("/immediate", [])
+
+        with unittest.mock.patch(
+            "pythonosc.dispatcher.time.sleep",
+            side_effect=AssertionError("time.sleep must not be called on event loop"),
+        ):
+            protocol.datagram_received(delayed_bundle.dgram, ("127.0.0.1", 9000))
+            protocol.datagram_received(immediate_msg.dgram, ("127.0.0.1", 9000))
+
+            # Immediate message must run well before the scheduled bundle fires.
+            await asyncio.wait_for(immediate_done.wait(), timeout=0.08)
+            self.assertEqual(events, ["immediate"])
+
+            await asyncio.wait_for(delayed_done.wait(), timeout=2.0)
+            await asyncio.gather(*list(protocol._tasks))
+            await asyncio.sleep(0)
+
+        self.assertEqual(events, ["immediate", "delayed"])
+        self.assertEqual(len(protocol._tasks), 0)
+
+    async def test_connection_lost_cancels_pending_tasks(self):
+        disp = dispatcher.Dispatcher(strict_timing=True)
+        started = asyncio.Event()
+        cancelled = asyncio.Event()
+        delayed_called = False
+
+        async def long_handler(address, *args):
+            started.set()
+            try:
+                await asyncio.sleep(60)
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+
+        async def delayed_handler(address, *args):
+            nonlocal delayed_called
+            delayed_called = True
+
+        disp.map("/long", long_handler)
+        disp.map("/delayed", delayed_handler)
+
+        loop = asyncio.get_running_loop()
+        protocol = osc_server.AsyncIOOSCUDPServer._OSCProtocolFactory(disp, loop)
+        transport = unittest.mock.Mock(spec=asyncio.DatagramTransport)
+        transport.is_closing.return_value = False
+        protocol.connection_made(transport)
+
+        long_msg = osc_message_builder.build_msg("/long", [])
+        bundle_builder = osc_bundle_builder.OscBundleBuilder(time.time() + 60.0)
+        bundle_builder.add_content(osc_message_builder.build_msg("/delayed", []))
+        future_bundle = bundle_builder.build()
+
+        protocol.datagram_received(long_msg.dgram, ("127.0.0.1", 9000))
+        protocol.datagram_received(future_bundle.dgram, ("127.0.0.1", 9000))
+        await asyncio.wait_for(started.wait(), timeout=2.0)
+        self.assertEqual(len(protocol._tasks), 2)
+
+        pending_tasks = list(protocol._tasks)
+        transport.is_closing.return_value = True
+        protocol.connection_lost(None)
+
+        results = await asyncio.gather(*pending_tasks, return_exceptions=True)
+        self.assertTrue(all(isinstance(r, asyncio.CancelledError) for r in results))
+        self.assertTrue(cancelled.is_set())
+        self.assertFalse(delayed_called)
+        self.assertEqual(len(protocol._tasks), 0)
+
+    async def test_closing_transport_skips_reply_sendto(self):
+        disp = dispatcher.Dispatcher()
+        entered = asyncio.Event()
+        release = asyncio.Event()
+
+        async def slow_reply_handler(address, *args):
+            entered.set()
+            await release.wait()
+            return ("/reply", 1)
+
+        disp.map("/slow", slow_reply_handler)
+
+        protocol = osc_server.AsyncIOOSCUDPServer._OSCProtocolFactory(disp)
+        transport = unittest.mock.Mock(spec=asyncio.DatagramTransport)
+        transport.is_closing.return_value = False
+        protocol.connection_made(transport)
+
+        msg = osc_message_builder.build_msg("/slow", [])
+        protocol.datagram_received(msg.dgram, ("127.0.0.1", 9000))
+        await asyncio.wait_for(entered.wait(), timeout=2.0)
+
+        transport.is_closing.return_value = True
+        release.set()
+        await asyncio.gather(*list(protocol._tasks))
+        await asyncio.sleep(0)
+
+        transport.sendto.assert_not_called()
+        self.assertEqual(len(protocol._tasks), 0)
+
+    async def test_create_serve_endpoint_wires_async_protocol(self):
+        disp = dispatcher.Dispatcher()
+        received = []
+        done = asyncio.Event()
+
+        async def async_handler(address, value):
+            await asyncio.sleep(0)
+            received.append((address, value))
+            done.set()
+
+        disp.map("/wired", async_handler)
+
+        loop = asyncio.get_running_loop()
+        server = osc_server.AsyncIOOSCUDPServer(("127.0.0.1", 0), disp, loop)
+        mock_transport = unittest.mock.Mock(spec=asyncio.DatagramTransport)
+        mock_transport.is_closing.return_value = False
+
+        async def fake_create_datagram_endpoint(protocol_factory, local_addr=None):
+            self.assertEqual(local_addr, ("127.0.0.1", 0))
+            proto = protocol_factory()
+            proto.connection_made(mock_transport)
+            return mock_transport, proto
+
+        with unittest.mock.patch.object(
+            loop, "create_datagram_endpoint", side_effect=fake_create_datagram_endpoint
+        ):
+            transport, protocol = await server.create_serve_endpoint()
+
+        self.assertIs(transport, mock_transport)
+        protocol.datagram_received(
+            osc_message_builder.build_msg("/wired", [123]).dgram,
+            ("127.0.0.1", 9999),
+        )
+        await asyncio.wait_for(done.wait(), timeout=2.0)
+        assert isinstance(protocol, osc_server.AsyncIOOSCUDPServer._OSCProtocolFactory)
+        await asyncio.gather(*list(protocol._tasks))
+        await asyncio.sleep(0)
+        self.assertEqual(received, [("/wired", 123)])
+        protocol.connection_lost(None)
 
 
 if __name__ == "__main__":

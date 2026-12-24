@@ -1,4 +1,5 @@
 import asyncio
+import socket
 import unittest
 from unittest import mock
 
@@ -36,6 +37,173 @@ class TestTcpClient(unittest.TestCase):
             client.send_message("/", [])
         mock_socket.sendall.assert_called_once()
 
+    @mock.patch("socket.socket")
+    def test_default_family_resolves_ipv6_and_ipv4(self, mock_socket_ctor):
+        with tcp_client.TCPClient("::1", 31337) as client_v6:
+            self.assertEqual(client_v6.family, socket.AF_INET6)
+        self.assertEqual(mock_socket_ctor.call_args.args[0], socket.AF_INET6)
+
+        with tcp_client.TCPClient("127.0.0.1", 31337) as client_v4:
+            self.assertEqual(client_v4.family, socket.AF_INET)
+        self.assertEqual(mock_socket_ctor.call_args.args[0], socket.AF_INET)
+
+    @mock.patch("socket.socket")
+    def test_connect_failure_closes_socket(self, mock_socket_ctor):
+        mock_socket = mock_socket_ctor.return_value
+        mock_socket.connect.side_effect = OSError("connection refused")
+
+        with self.assertRaises(OSError):
+            tcp_client.TCPClient("127.0.0.1", 31337)
+
+        mock_socket.close.assert_called_once()
+
+    @mock.patch("socket.getaddrinfo")
+    @mock.patch("socket.socket")
+    def test_connect_fallback_closes_failed_socket(
+        self, mock_socket_ctor, mock_getaddrinfo
+    ):
+        mock_getaddrinfo.return_value = [
+            (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("::1", 31337, 0, 0)),
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 31337)),
+        ]
+        failed_sock = mock.Mock()
+        failed_sock.connect.side_effect = OSError("ipv6 refused")
+        ok_sock = mock.Mock()
+        mock_socket_ctor.side_effect = [failed_sock, ok_sock]
+
+        with tcp_client.TCPClient("localhost", 31337) as client:
+            self.assertIs(client.socket, ok_sock)
+            self.assertEqual(client.family, socket.AF_INET)
+
+        failed_sock.close.assert_called_once()
+        ok_sock.connect.assert_called_once_with(("127.0.0.1", 31337))
+        ok_sock.close.assert_called_once()
+
+    @mock.patch("socket.getaddrinfo", return_value=[])
+    def test_empty_getaddrinfo_raises_oserror(self, _mock_getaddrinfo):
+        with self.assertRaises(OSError):
+            tcp_client.TCPClient("localhost", 31337)
+
+    @mock.patch("socket.socket")
+    def test_receive_returns_immediately_on_persistent_connection(
+        self, mock_socket_ctor
+    ):
+        msg = osc_message_builder.OscMessageBuilder("/ping").build()
+        encoded = slip.encode(msg.dgram)
+        mock_socket = mock_socket_ctor.return_value
+
+        def fail_if_called_again(_bufsize: int) -> bytes:
+            raise AssertionError("recv() should not block for a second read")
+
+        mock_socket.recv.side_effect = [encoded, fail_if_called_again]
+
+        with tcp_client.TCPClient("127.0.0.1", 31337, timeout=None) as client:
+            received = client.receive()
+
+        self.assertEqual(received, [msg.dgram])
+        self.assertEqual(mock_socket.recv.call_count, 1)
+
+    @mock.patch("socket.socket")
+    def test_receive_reassembles_fragmented_message_then_returns(
+        self, mock_socket_ctor
+    ):
+        msg = osc_message_builder.OscMessageBuilder("/split").build()
+        encoded = slip.encode(msg.dgram)
+        mid = len(encoded) // 2
+        mock_socket = mock_socket_ctor.return_value
+        mock_socket.recv.side_effect = [
+            encoded[:mid],
+            encoded[mid:],
+            TimeoutError("should not be reached"),
+        ]
+
+        with tcp_client.TCPClient("127.0.0.1", 31337) as client:
+            received = client.receive()
+
+        self.assertEqual(received, [msg.dgram])
+        self.assertEqual(mock_socket.recv.call_count, 2)
+
+    @mock.patch("socket.socket")
+    def test_receive_preserves_trailing_partial_for_next_call(self, mock_socket_ctor):
+        msg1 = osc_message_builder.OscMessageBuilder("/one").build()
+        msg2 = osc_message_builder.OscMessageBuilder("/two").build()
+        enc1 = slip.encode(msg1.dgram)
+        enc2 = slip.encode(msg2.dgram)
+        mid = len(enc2) // 2
+
+        mock_socket = mock_socket_ctor.return_value
+        mock_socket.recv.side_effect = [enc1 + enc2[:mid], enc2[mid:]]
+
+        with tcp_client.TCPClient("127.0.0.1", 31337) as client:
+            self.assertEqual(client.receive(), [msg1.dgram])
+            self.assertEqual(client.receive(), [msg2.dgram])
+        self.assertEqual(mock_socket.recv.call_count, 2)
+
+    @mock.patch("socket.socket")
+    def test_simple_client_get_messages_yields_without_waiting_for_timeout(
+        self, mock_socket_ctor
+    ):
+        msg = osc_message_builder.OscMessageBuilder("/hello").build()
+        encoded = slip.encode(msg.dgram)
+        mock_socket = mock_socket_ctor.return_value
+        mock_socket.recv.side_effect = [encoded, TimeoutError("unexpected second recv")]
+
+        with tcp_client.SimpleTCPClient("127.0.0.1", 31337) as client:
+            first = next(client.get_messages(timeout=30.0))
+
+        self.assertEqual(first.address, "/hello")
+        self.assertEqual(mock_socket.recv.call_count, 1)
+
+    def test_receive_persistent_socketpair_no_timeout(self):
+        client_sock, peer_sock = socket.socketpair()
+        try:
+            msg = osc_message_builder.OscMessageBuilder("/live").build()
+            peer_sock.sendall(slip.encode(msg.dgram))
+
+            with mock.patch("socket.socket"):
+                client = tcp_client.TCPClient("127.0.0.1", 31337, timeout=None)
+            client.socket = client_sock
+            try:
+                received = client.receive()
+            finally:
+                client.close()
+
+            self.assertEqual(received, [msg.dgram])
+        finally:
+            peer_sock.close()
+            client_sock.close()
+
+    @mock.patch("socket.socket")
+    def test_receive_malformed_slip_resets_parser_and_raises(self, mock_socket_ctor):
+        msg = osc_message_builder.OscMessageBuilder("/ok").build()
+        valid_frame = slip.encode(msg.dgram)
+        mock_socket = mock_socket_ctor.return_value
+        mock_socket.recv.side_effect = [b"\xc0\xdb\x00\xc0", valid_frame, b""]
+
+        with tcp_client.TCPClient("127.0.0.1", 31337) as client:
+            with self.assertRaises(slip.ProtocolError):
+                client.receive()
+            self.assertEqual(client._parser.remaining, b"")
+            self.assertEqual(client.receive(), [msg.dgram])
+
+    @mock.patch("socket.socket")
+    def test_receive_oversized_frame_resets_parser_and_raises(self, mock_socket_ctor):
+        msg = osc_message_builder.OscMessageBuilder("/ok").build()
+        valid_frame = slip.encode(msg.dgram)
+        mock_socket = mock_socket_ctor.return_value
+        mock_socket.recv.side_effect = [
+            b"\xc0partial",
+            b"a" * (1048576 + 1),
+            valid_frame,
+            b"",
+        ]
+
+        with tcp_client.TCPClient("127.0.0.1", 31337) as client:
+            with self.assertRaises(ValueError):
+                client.receive()
+            self.assertEqual(client._parser.remaining, b"")
+            self.assertEqual(client.receive(), [msg.dgram])
+
 
 class TestAsyncTcpClient(unittest.IsolatedAsyncioTestCase):
     @mock.patch("asyncio.open_connection")
@@ -64,6 +232,333 @@ class TestAsyncTcpClient(unittest.IsolatedAsyncioTestCase):
         async with tcp_client.AsyncSimpleTCPClient("::1", 31337) as client:
             await client.send_message("/address", 1)
         self.assertTrue(mock_writer.write.called)
+
+    @mock.patch("asyncio.open_connection")
+    async def test_open_passes_family_to_open_connection(self, mock_open_conn):
+        mock_reader = mock.Mock()
+        mock_writer = mock.Mock()
+        mock_writer.can_write_eof.return_value = True
+        mock_writer.wait_closed = mock.AsyncMock()
+        mock_open_conn.return_value = (mock_reader, mock_writer)
+
+        async with tcp_client.AsyncTCPClient("::1", 31337):
+            pass
+        mock_open_conn.assert_awaited_with("::1", 31337, family=socket.AF_UNSPEC)
+
+        async with tcp_client.AsyncTCPClient("::1", 31337, family=socket.AF_INET6):
+            pass
+        mock_open_conn.assert_awaited_with("::1", 31337, family=socket.AF_INET6)
+
+    @mock.patch("asyncio.open_connection")
+    async def test_close_skips_write_eof_when_unsupported(self, mock_open_conn):
+        mock_reader = mock.Mock()
+        mock_writer = mock.Mock()
+        mock_writer.can_write_eof.return_value = False
+        mock_writer.wait_closed = mock.AsyncMock()
+        mock_open_conn.return_value = (mock_reader, mock_writer)
+
+        async with tcp_client.AsyncTCPClient("127.0.0.1", 31337):
+            pass
+
+        mock_writer.can_write_eof.assert_called_once()
+        mock_writer.write_eof.assert_not_called()
+        mock_writer.close.assert_called_once()
+        mock_writer.wait_closed.assert_awaited_once()
+
+    @mock.patch("asyncio.open_connection")
+    async def test_close_calls_write_eof_when_supported(self, mock_open_conn):
+        mock_reader = mock.Mock()
+        mock_writer = mock.Mock()
+        mock_writer.can_write_eof.return_value = True
+        mock_writer.wait_closed = mock.AsyncMock()
+        mock_open_conn.return_value = (mock_reader, mock_writer)
+
+        async with tcp_client.AsyncTCPClient("127.0.0.1", 31337):
+            pass
+
+        mock_writer.can_write_eof.assert_called_once()
+        mock_writer.write_eof.assert_called_once()
+        mock_writer.close.assert_called_once()
+        mock_writer.wait_closed.assert_awaited_once()
+
+    async def test_close_without_open_is_safe(self):
+        client = tcp_client.AsyncTCPClient("127.0.0.1", 31337)
+        await client.close()
+
+    @mock.patch("asyncio.open_connection", side_effect=OSError("connection refused"))
+    async def test_close_after_failed_open_is_safe(self, _mock_open_conn):
+        client = tcp_client.AsyncTCPClient("127.0.0.1", 31337)
+        with self.assertRaises(OSError):
+            await client.__open__()
+        await client.close()
+
+    @mock.patch("asyncio.open_connection")
+    async def test_close_suppresses_oserror_on_disconnected_peer(self, mock_open_conn):
+        mock_reader = mock.Mock()
+        mock_writer = mock.Mock()
+        mock_writer.can_write_eof.return_value = True
+        mock_writer.write_eof.side_effect = ConnectionResetError("reset")
+        mock_writer.wait_closed = mock.AsyncMock(side_effect=BrokenPipeError("broken"))
+        mock_open_conn.return_value = (mock_reader, mock_writer)
+
+        async with tcp_client.AsyncTCPClient("127.0.0.1", 31337):
+            pass
+
+        mock_writer.close.assert_called_once()
+        mock_writer.wait_closed.assert_awaited_once()
+
+    @mock.patch("asyncio.open_connection")
+    async def test_receive_returns_immediately_on_persistent_connection(
+        self, mock_open_conn
+    ):
+        msg = osc_message_builder.OscMessageBuilder("/ping").build()
+        encoded = slip.encode(msg.dgram)
+
+        calls = 0
+
+        async def read_once_then_hang(_n: int) -> bytes:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return encoded
+            await asyncio.sleep(10.0)
+            return b""
+
+        mock_reader = mock.Mock()
+        mock_reader.read = read_once_then_hang
+        mock_writer = mock.Mock()
+        mock_writer.drain = mock.AsyncMock()
+        mock_writer.wait_closed = mock.AsyncMock()
+        mock_open_conn.return_value = (mock_reader, mock_writer)
+
+        async with tcp_client.AsyncTCPClient(
+            "127.0.0.1", 31337, timeout=None
+        ) as client:
+            received = await asyncio.wait_for(client.receive(), timeout=0.5)
+
+        self.assertEqual(received, [msg.dgram])
+        self.assertEqual(calls, 1)
+
+    @mock.patch("asyncio.open_connection")
+    async def test_receive_reassembles_fragmented_message_then_returns(
+        self, mock_open_conn
+    ):
+        msg = osc_message_builder.OscMessageBuilder("/split").build()
+        encoded = slip.encode(msg.dgram)
+        mid = len(encoded) // 2
+
+        chunks = [encoded[:mid], encoded[mid:]]
+        calls = 0
+
+        async def read_chunks(_n: int) -> bytes:
+            nonlocal calls
+            idx = calls
+            calls += 1
+            if idx < len(chunks):
+                return chunks[idx]
+            await asyncio.sleep(10.0)
+            return b""
+
+        mock_reader = mock.Mock()
+        mock_reader.read = read_chunks
+        mock_writer = mock.Mock()
+        mock_writer.drain = mock.AsyncMock()
+        mock_writer.wait_closed = mock.AsyncMock()
+        mock_open_conn.return_value = (mock_reader, mock_writer)
+
+        async with tcp_client.AsyncTCPClient("127.0.0.1", 31337) as client:
+            received = await asyncio.wait_for(client.receive(timeout=30.0), timeout=0.5)
+
+        self.assertEqual(received, [msg.dgram])
+        self.assertEqual(calls, 2)
+
+    @mock.patch("asyncio.open_connection")
+    async def test_receive_preserves_trailing_partial_for_next_call(
+        self, mock_open_conn
+    ):
+        msg1 = osc_message_builder.OscMessageBuilder("/one").build()
+        msg2 = osc_message_builder.OscMessageBuilder("/two").build()
+        enc1 = slip.encode(msg1.dgram)
+        enc2 = slip.encode(msg2.dgram)
+        mid = len(enc2) // 2
+
+        mock_reader = mock.Mock()
+        mock_reader.read = mock.AsyncMock(side_effect=[enc1 + enc2[:mid], enc2[mid:]])
+        mock_writer = mock.Mock()
+        mock_writer.drain = mock.AsyncMock()
+        mock_writer.wait_closed = mock.AsyncMock()
+        mock_open_conn.return_value = (mock_reader, mock_writer)
+
+        async with tcp_client.AsyncTCPClient("127.0.0.1", 31337) as client:
+            self.assertEqual(await client.receive(), [msg1.dgram])
+            self.assertEqual(await client.receive(), [msg2.dgram])
+        self.assertEqual(mock_reader.read.call_count, 2)
+
+    @mock.patch("asyncio.open_connection")
+    async def test_async_simple_client_get_messages_yields_without_waiting_for_timeout(
+        self, mock_open_conn
+    ):
+        msg = osc_message_builder.OscMessageBuilder("/hello").build()
+        encoded = slip.encode(msg.dgram)
+
+        calls = 0
+
+        async def read_once_then_hang(_n: int) -> bytes:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return encoded
+            await asyncio.sleep(10.0)
+            return b""
+
+        mock_reader = mock.Mock()
+        mock_reader.read = read_once_then_hang
+        mock_writer = mock.Mock()
+        mock_writer.drain = mock.AsyncMock()
+        mock_writer.wait_closed = mock.AsyncMock()
+        mock_open_conn.return_value = (mock_reader, mock_writer)
+
+        async with tcp_client.AsyncSimpleTCPClient("127.0.0.1", 31337) as client:
+            gen = client.get_messages(timeout=30.0)
+            first = await asyncio.wait_for(gen.__anext__(), timeout=0.5)
+            await gen.aclose()
+
+        self.assertEqual(first.address, "/hello")
+        self.assertEqual(calls, 1)
+
+    async def test_receive_persistent_socketpair_no_timeout(self):
+        client_sock, peer_sock = socket.socketpair()
+        try:
+            msg = osc_message_builder.OscMessageBuilder("/live-async").build()
+            peer_sock.sendall(slip.encode(msg.dgram))
+
+            reader, writer = await asyncio.open_connection(sock=client_sock)
+            client = tcp_client.AsyncTCPClient("127.0.0.1", 31337, timeout=None)
+            client.reader = reader
+            client.writer = writer
+            try:
+                received = await asyncio.wait_for(client.receive(), timeout=0.5)
+            finally:
+                await client.close()
+
+            self.assertEqual(received, [msg.dgram])
+        finally:
+            peer_sock.close()
+
+    @mock.patch("asyncio.open_connection")
+    async def test_receive_malformed_slip_resets_parser_and_raises(
+        self, mock_open_conn
+    ):
+        msg = osc_message_builder.OscMessageBuilder("/ok").build()
+        valid_frame = slip.encode(msg.dgram)
+        mock_reader = mock.Mock()
+        mock_reader.read = mock.AsyncMock(
+            side_effect=[b"\xc0\xdb\x00\xc0", valid_frame, b""]
+        )
+        mock_writer = mock.Mock()
+        mock_writer.drain = mock.AsyncMock()
+        mock_writer.wait_closed = mock.AsyncMock()
+        mock_open_conn.return_value = (mock_reader, mock_writer)
+
+        async with tcp_client.AsyncTCPClient("127.0.0.1", 31337) as client:
+            with self.assertRaises(slip.ProtocolError):
+                await client.receive()
+            self.assertEqual(client._parser.remaining, b"")
+            self.assertEqual(await client.receive(), [msg.dgram])
+
+    @mock.patch("asyncio.open_connection")
+    async def test_receive_oversized_frame_resets_parser_and_raises(
+        self, mock_open_conn
+    ):
+        msg = osc_message_builder.OscMessageBuilder("/ok").build()
+        valid_frame = slip.encode(msg.dgram)
+        mock_reader = mock.Mock()
+        mock_reader.read = mock.AsyncMock(
+            side_effect=[b"\xc0partial", b"a" * (1048576 + 1), valid_frame, b""]
+        )
+        mock_writer = mock.Mock()
+        mock_writer.drain = mock.AsyncMock()
+        mock_writer.wait_closed = mock.AsyncMock()
+        mock_open_conn.return_value = (mock_reader, mock_writer)
+
+        async with tcp_client.AsyncTCPClient("127.0.0.1", 31337) as client:
+            with self.assertRaises(ValueError):
+                await client.receive()
+            self.assertEqual(client._parser.remaining, b"")
+            self.assertEqual(await client.receive(), [msg.dgram])
+
+    @mock.patch("asyncio.open_connection")
+    async def test_receive_timeout_returns_collected_messages(self, mock_open_conn):
+        msg = osc_message_builder.OscMessageBuilder("/ping").build()
+        encoded = slip.encode(msg.dgram)
+
+        calls = 0
+
+        async def slow_read(_n: int) -> bytes:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return encoded
+            await asyncio.sleep(1.0)
+            return b""
+
+        mock_reader = mock.Mock()
+        mock_reader.read = slow_read
+        mock_writer = mock.Mock()
+        mock_writer.drain = mock.AsyncMock()
+        mock_writer.wait_closed = mock.AsyncMock()
+        mock_open_conn.return_value = (mock_reader, mock_writer)
+
+        async with tcp_client.AsyncTCPClient("127.0.0.1", 31337) as client:
+            received = await client.receive(timeout=0.01)
+
+        self.assertEqual(received, [msg.dgram])
+
+    @mock.patch("asyncio.open_connection")
+    async def test_receive_timeout_returns_empty_when_no_data(self, mock_open_conn):
+        async def hang(_n: int) -> bytes:
+            await asyncio.sleep(1.0)
+            return b""
+
+        mock_reader = mock.Mock()
+        mock_reader.read = hang
+        mock_writer = mock.Mock()
+        mock_writer.drain = mock.AsyncMock()
+        mock_writer.wait_closed = mock.AsyncMock()
+        mock_open_conn.return_value = (mock_reader, mock_writer)
+
+        async with tcp_client.AsyncTCPClient("127.0.0.1", 31337) as client:
+            received = await client.receive(timeout=0.01)
+
+        self.assertEqual(received, [])
+
+    @mock.patch("asyncio.open_connection")
+    async def test_receive_suppresses_py310_asyncio_timeout_error(self, mock_open_conn):
+        """Simulate Python 3.10 where asyncio.TimeoutError is not a TimeoutError subclass."""
+
+        class Py310AsyncioTimeoutError(Exception):
+            pass
+
+        msg = osc_message_builder.OscMessageBuilder("/py310").build()
+        encoded = slip.encode(msg.dgram)
+
+        mock_reader = mock.Mock()
+        mock_reader.read = mock.AsyncMock(
+            side_effect=[encoded[: len(encoded) // 2], Py310AsyncioTimeoutError()]
+        )
+        mock_writer = mock.Mock()
+        mock_writer.drain = mock.AsyncMock()
+        mock_writer.wait_closed = mock.AsyncMock()
+        mock_open_conn.return_value = (mock_reader, mock_writer)
+
+        with mock.patch.object(
+            tcp_client.asyncio, "TimeoutError", Py310AsyncioTimeoutError
+        ):
+            async with tcp_client.AsyncTCPClient("127.0.0.1", 31337) as client:
+                received = await client.receive(timeout=0.5)
+
+        self.assertEqual(received, [])
+        self.assertEqual(mock_reader.read.call_count, 2)
 
 
 if __name__ == "__main__":

@@ -11,15 +11,24 @@ class TestOscBundleBuilder(unittest.TestCase):
         self.assertEqual(0, bundle.num_contents)
 
     def test_raises_on_build(self):
-        bundle = osc_bundle_builder.OscBundleBuilder(osc_bundle_builder.IMMEDIATELY)
+        bundle = osc_bundle_builder.OscBundleBuilder(0.0)
         bundle.add_content(None)  # type: ignore[arg-type]
         self.assertRaises(osc_bundle_builder.BuildError, bundle.build)
 
     def test_raises_on_invalid_timestamp(self):
-        bundle = osc_bundle_builder.OscBundleBuilder(
-            "I am not a timestamp"  # type: ignore[arg-type]
-        )
-        self.assertRaises(osc_bundle_builder.BuildError, bundle.build)
+        for invalid in (
+            "I am not a timestamp",
+            float("nan"),
+            float("inf"),
+            float("-inf"),
+            2**32,
+            -(2**32),
+        ):
+            with self.subTest(timestamp=invalid):
+                bundle = osc_bundle_builder.OscBundleBuilder(
+                    invalid  # type: ignore[arg-type]
+                )
+                self.assertRaises(osc_bundle_builder.BuildError, bundle.build)
 
     def test_build_complex_bundle(self):
         bundle = osc_bundle_builder.OscBundleBuilder(osc_bundle_builder.IMMEDIATELY)
@@ -40,6 +49,12 @@ class TestOscBundleBuilder(unittest.TestCase):
 
         built_bundle = bundle.build()
         self.assertEqual(5, built_bundle.num_contents)
+
+    def test_float_timestamp(self) -> None:
+        timestamp: float = 123.45
+        bundle = osc_bundle_builder.OscBundleBuilder(timestamp).build()
+        self.assertEqual(0, bundle.num_contents)
+        self.assertAlmostEqual(timestamp, bundle.timestamp, places=4)
 
 
 if __name__ == "__main__":

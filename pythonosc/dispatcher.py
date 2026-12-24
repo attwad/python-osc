@@ -2,6 +2,7 @@
 
 import asyncio
 import collections
+import functools
 import inspect
 import logging
 import re
@@ -17,6 +18,59 @@ from typing import (
 from pythonosc import osc_packet
 from pythonosc.osc_message import OscMessage
 from pythonosc.osc_message_builder import ArgValue
+
+
+@functools.lru_cache(maxsize=1024)
+def _compile_address_pattern(address_pattern: str) -> re.Pattern[str] | None:
+    """Convert an OSC Address Pattern to a compiled Python regular expression.
+
+    Spec: https://opensoundcontrol.stanford.edu/spec-1_0.html#osc-address-patterns
+    """
+    pattern = "^"
+    i = 0
+    while i < len(address_pattern):
+        c = address_pattern[i]
+        if c == "*":
+            pattern += "[^/]*"
+        elif c == "?":
+            pattern += "[^/]"
+        elif c == "[":
+            pattern += "["
+            i += 1
+            if i < len(address_pattern) and address_pattern[i] == "!":
+                pattern += "^"
+                i += 1
+            while i < len(address_pattern) and address_pattern[i] != "]":
+                if address_pattern[i] in r"\^$.|()+*?":
+                    pattern += "\\"
+                pattern += address_pattern[i]
+                i += 1
+            pattern += "]"
+        elif c == "{":
+            pattern += "("
+            i += 1
+            while i < len(address_pattern) and address_pattern[i] != "}":
+                char = address_pattern[i]
+                if char == ",":
+                    pattern += "|"
+                elif char in r"\^$.|()[]+*?":
+                    pattern += "\\" + char
+                else:
+                    pattern += char
+                i += 1
+            pattern += ")"
+        elif c in r"\^$.|()[]+?":
+            pattern += "\\" + c
+        else:
+            pattern += c
+        i += 1
+    pattern += "$"
+
+    try:
+        return re.compile(pattern)
+    except re.error:
+        # If the pattern is invalid, it won't match anything.
+        return None
 
 
 class Handler:
@@ -138,6 +192,9 @@ class Dispatcher:
         self._map: collections.defaultdict[str, list[Handler]] = (
             collections.defaultdict(list)
         )
+        self._mappings_snapshot: tuple[tuple[str, tuple[Handler, ...]], ...] | None = (
+            None
+        )
         self._default_handler: Handler | None = None
         self._strict_timing = strict_timing
         self._lock = threading.Lock()
@@ -184,6 +241,7 @@ class Dispatcher:
         handlerobj = Handler(handler, list(args), needs_reply_address)
         with self._lock:
             self._map[address].append(handlerobj)
+            self._mappings_snapshot = None
         return handlerobj
 
     @overload
@@ -237,6 +295,7 @@ class Dispatcher:
                 raise
             if not handlers:
                 del self._map[address]
+            self._mappings_snapshot = None
 
     def handlers_for_address(
         self, address_pattern: str
@@ -249,68 +308,27 @@ class Dispatcher:
         Returns:
             Generator yielding Handlers matching address_pattern
         """
-        # Convert OSC Address Pattern to a Python regular expression.
-        # Spec: https://opensoundcontrol.stanford.edu/spec-1_0.html#osc-address-patterns
-
-        pattern = "^"
-        i = 0
-        while i < len(address_pattern):
-            c = address_pattern[i]
-            if c == "*":
-                pattern += "[^/]*"
-            elif c == "?":
-                pattern += "[^/]"
-            elif c == "[":
-                pattern += "["
-                i += 1
-                if i < len(address_pattern) and address_pattern[i] == "!":
-                    pattern += "^"
-                    i += 1
-                while i < len(address_pattern) and address_pattern[i] != "]":
-                    if address_pattern[i] in r"\^$.|()+*?":
-                        pattern += "\\"
-                    pattern += address_pattern[i]
-                    i += 1
-                pattern += "]"
-            elif c == "{":
-                pattern += "("
-                i += 1
-                while i < len(address_pattern) and address_pattern[i] != "}":
-                    char = address_pattern[i]
-                    if char == ",":
-                        pattern += "|"
-                    elif char in r"\^$.|()[]+*?":
-                        pattern += "\\" + char
-                    else:
-                        pattern += char
-                    i += 1
-                pattern += ")"
-            elif c in r"\^$.|()[]+?":
-                pattern += "\\" + c
-            else:
-                pattern += c
-            i += 1
-        pattern += "$"
-
-        try:
-            patterncompiled = re.compile(pattern)
-        except re.error:
-            # If the pattern is invalid, it won't match anything.
+        patterncompiled = _compile_address_pattern(address_pattern)
+        if patterncompiled is None:
             return
 
         with self._lock:
-            mappings = tuple(
-                (addr, tuple(handlers))
-                for addr, handlers in self._map.items()
-                if handlers
-            )
+            if self._mappings_snapshot is None:
+                self._mappings_snapshot = tuple(
+                    (addr, tuple(handlers))
+                    for addr, handlers in self._map.items()
+                    if handlers
+                )
+            mappings = self._mappings_snapshot
             default_handler = self._default_handler
 
         matched = False
         for addr, handlers in mappings:
             if patterncompiled.match(addr) or (
                 "*" in addr
-                and re.match(addr.replace("*", ".*?") + "$", address_pattern)
+                and re.match(
+                    re.escape(addr).replace(r"\*", ".*?") + "$", address_pattern
+                )
             ):
                 yield from handlers
                 matched = True
@@ -337,7 +355,7 @@ class Dispatcher:
             packet = osc_packet.OscPacket(data)
             for timed_msg in packet.messages:
                 now = time.time()
-                handlers = self.handlers_for_address(timed_msg.message.address)
+                handlers = list(self.handlers_for_address(timed_msg.message.address))
                 if not handlers:
                     continue
                 # If the message is to be handled later, then so be it.
@@ -374,7 +392,7 @@ class Dispatcher:
             packet = osc_packet.OscPacket(data)
             for timed_msg in packet.messages:
                 now = time.time()
-                handlers = self.handlers_for_address(timed_msg.message.address)
+                handlers = list(self.handlers_for_address(timed_msg.message.address))
                 if not handlers:
                     continue
                 # If the message is to be handled later, then so be it.
@@ -391,7 +409,7 @@ class Dispatcher:
         return results
 
     def set_default_handler(
-        self, handler: Callable, needs_reply_address: bool = False
+        self, handler: Callable | None, needs_reply_address: bool = False
     ) -> None:
         """Sets the default handler
 

@@ -111,6 +111,78 @@ class TestOscMessageBuilder(unittest.TestCase):
         builder.add_arg(True)
         self.assertEqual(builder.args, [("i", 0), ("i", 1), ("F", False), ("T", True)])
 
+    def test_build_msg_midi_packet_4_tuple(self):
+        for packet in [(1, 145, 36, 125), (0, 0, 0, 0), (255, 255, 255, 255)]:
+            with self.subTest(packet=packet):
+                msg = osc_message_builder.build_msg("/midi", packet)
+                explicit = osc_message_builder.OscMessageBuilder("/midi")
+                explicit.add_arg(packet, explicit.ARG_TYPE_MIDI)
+                self.assertEqual(msg.dgram, explicit.build().dgram)
+                self.assertEqual(msg.params, [packet])
+
+    def test_build_msg_midi_packets_in_list(self):
+        packets = [(1, 145, 36, 125), (0, 128, 36, 0)]
+        msg = osc_message_builder.build_msg("/midi", packets)
+        self.assertEqual(msg.params, packets)
+
+    def test_build_msg_non_midi_iterables_unpacked(self):
+        cases = [
+            ([1, 145, 36, 125], [1, 145, 36, 125]),
+            (("a", "b", "c", "d"), ["a", "b", "c", "d"]),
+            ((1.0, 2.0, 3.0, 4.0), [1.0, 2.0, 3.0, 4.0]),
+            ((True, False, True, False), [True, False, True, False]),
+            ((-1, 0, 1, 2), [-1, 0, 1, 2]),
+            ((0, 0, 0, 256), [0, 0, 0, 256]),
+            ((1, 2, 3), [1, 2, 3]),
+            ((1, 2, 3, 4, 5), [1, 2, 3, 4, 5]),
+        ]
+        for value, expected in cases:
+            with self.subTest(value=value):
+                msg = osc_message_builder.build_msg("/args", value)
+                self.assertEqual(msg.params, expected)
+
+    def test_build_msg_none_sends_nil(self):
+        msg = osc_message_builder.build_msg("/nil", None)
+        self.assertEqual(msg.params, [None])
+        self.assertEqual(msg.dgram, b"/nil\x00\x00\x00\x00,N\x00\x00")
+
+    def test_add_arg_array_type_validation(self):
+        invalid_cases: list[tuple[object, object]] = [
+            ([1, 2], []),
+            ([], ["i"]),
+            ([1, 2], ["i"]),
+            ([1], ["i", "i"]),
+            ([1, [2, 3]], ["i", ["i"]]),
+            ([1, [2, 3]], ["i", []]),
+            (42, ["i"]),
+            ("ab", ["s", "s"]),
+            (1, ""),
+            (1, 0),
+        ]
+        for value, arg_type in invalid_cases:
+            with self.subTest(value=value, arg_type=arg_type):
+                builder = osc_message_builder.OscMessageBuilder("/test")
+                with self.assertRaises(ValueError):
+                    builder.add_arg(value, arg_type)  # type: ignore[arg-type]
+                # Failed add_arg should not leave partial/corrupted args behind.
+                self.assertEqual([], builder.args)
+
+    def test_add_arg_empty_array(self):
+        arg_types: tuple[list[object] | None, ...] = (None, [])
+        for arg_type in arg_types:
+            with self.subTest(arg_type=arg_type):
+                builder = osc_message_builder.OscMessageBuilder("/test")
+                builder.add_arg([], arg_type)
+                msg = builder.build()
+                self.assertEqual([[]], msg.params)
+
+    def test_add_arg_empty_blob_roundtrip(self):
+        builder = osc_message_builder.OscMessageBuilder("/blob")
+        builder.add_arg(b"")
+        builder.add_arg(b"", builder.ARG_TYPE_BLOB)
+        msg = builder.build()
+        self.assertEqual([b"", b""], msg.params)
+
 
 if __name__ == "__main__":
     unittest.main()

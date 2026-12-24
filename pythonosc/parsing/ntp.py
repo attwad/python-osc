@@ -48,10 +48,15 @@ def ntp_to_system_time(timestamp: bytes) -> float:
 def system_time_to_ntp(seconds: float) -> bytes:
     """Convert a system time in seconds to NTP timestamp."""
     try:
-        seconds = seconds + _NTP_DELTA
-    except TypeError as e:
+        whole_seconds, fractional_seconds = divmod(seconds, 1)
+        ntp_seconds = int(whole_seconds) + _NTP_DELTA
+        ntp_fraction = int(fractional_seconds * _SECONDS_TO_NTP_TIMESTAMP)
+        if ntp_fraction == 1 << 32:
+            ntp_seconds += 1
+            ntp_fraction = 0
+        return struct.pack(">II", ntp_seconds, ntp_fraction)
+    except (TypeError, ValueError, OverflowError, struct.error) as e:
         raise NtpError(e) from e
-    return struct.pack(">Q", int(seconds * _SECONDS_TO_NTP_TIMESTAMP))
 
 
 def ntp_time_to_system_epoch(seconds: float) -> float:

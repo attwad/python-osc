@@ -89,14 +89,15 @@ class BinaryLengthFraming(Framing):
         messages = []
         pos = start
 
-        while (data_pos := pos + 4) < len(buf):
+        while (data_pos := pos + 4) <= len(buf):
             (length,) = unpack_from("!I", buf, pos)
             end = data_pos + length
 
             if end > len(buf):
                 break
 
-            messages.append(bytes(buf[data_pos:end]))
+            if length:
+                messages.append(bytes(buf[data_pos:end]))
 
             pos = end
 

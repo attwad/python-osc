@@ -42,7 +42,9 @@ async def init_main():
     async with tcp_client.AsyncSimpleTCPClient(
         args.ip, args.port, mode=args.mode
     ) as client:
-        await asyncio.gather(get_messages(client), send_messages(client))
+        async with asyncio.TaskGroup() as tg:
+            tg.create_task(get_messages(client))
+            tg.create_task(send_messages(client))
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@ from pythonosc import osc_message
 from pythonosc.parsing import osc_types
 
 _BUNDLE_PREFIX = b"#bundle\x00"
+MAX_BUNDLE_DEPTH = 64
 
 
 class ParseError(Exception):
@@ -18,7 +19,7 @@ class OscBundle:
     An element can be another OscBundle or an OscMessage.
     """
 
-    def __init__(self, dgram: bytes) -> None:
+    def __init__(self, dgram: bytes, _depth: int = 0) -> None:
         """Initializes the OscBundle with the given datagram.
 
         Args:
@@ -27,7 +28,13 @@ class OscBundle:
         Raises:
           ParseError: if the datagram could not be parsed into an OscBundle.
         """
+        if _depth >= MAX_BUNDLE_DEPTH:
+            raise ParseError(
+                f"Bundle nesting depth exceeds maximum of {MAX_BUNDLE_DEPTH}"
+            )
         # Interesting stuff starts after the initial b"#bundle\x00".
+        if not OscBundle.dgram_is_bundle(dgram):
+            raise ParseError("Datagram is not a valid OSC bundle")
         self._dgram = dgram
         index = len(_BUNDLE_PREFIX)
         try:
@@ -35,9 +42,11 @@ class OscBundle:
         except osc_types.ParseError as pe:
             raise ParseError(f"Could not get the date from the datagram: {pe}") from pe
         # Get the contents as a list of OscBundle and OscMessage.
-        self._contents = self._parse_contents(index)
+        self._contents = self._parse_contents(index, _depth)
 
-    def _parse_contents(self, index: int) -> list["OscBundle | osc_message.OscMessage"]:
+    def _parse_contents(
+        self, index: int, _depth: int = 0
+    ) -> list["OscBundle | osc_message.OscMessage"]:
         contents: list[OscBundle | osc_message.OscMessage] = []
 
         try:
@@ -58,7 +67,7 @@ class OscBundle:
                 index += content_size
                 # Parse the content into an OSC message or bundle.
                 if OscBundle.dgram_is_bundle(content_dgram):
-                    contents.append(OscBundle(content_dgram))
+                    contents.append(OscBundle(content_dgram, _depth=_depth + 1))
                 elif osc_message.OscMessage.dgram_is_message(content_dgram):
                     contents.append(osc_message.OscMessage(content_dgram))
                 else:

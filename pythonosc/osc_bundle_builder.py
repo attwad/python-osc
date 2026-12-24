@@ -14,7 +14,7 @@ class BuildError(Exception):
 class OscBundleBuilder:
     """Builds arbitrary OscBundle instances."""
 
-    def __init__(self, timestamp: int) -> None:
+    def __init__(self, timestamp: int | float) -> None:
         """Build a new bundle with the associated timestamp.
 
         Args:

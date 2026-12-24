@@ -4,7 +4,8 @@ It lets you access easily to OscMessage and OscBundle instances in the packet.
 """
 
 import time
-from typing import NamedTuple
+from collections.abc import Iterator
+from typing import Any, NamedTuple
 
 from pythonosc import osc_bundle, osc_message
 from pythonosc.parsing import osc_types
@@ -19,24 +20,40 @@ class TimedMessage(NamedTuple):
     message: osc_message.OscMessage
 
 
-def _timed_msg_of_bundle(
-    bundle: osc_bundle.OscBundle, now: float
-) -> list[TimedMessage]:
-    """Returns messages contained in nested bundles as a list of TimedMessage."""
-    msgs = []
-    for content in bundle:
-        if type(content) is osc_message.OscMessage:
-            if bundle.timestamp == osc_types.IMMEDIATELY or bundle.timestamp < now:
-                msgs.append(TimedMessage(now, content))
-            else:
-                msgs.append(TimedMessage(bundle.timestamp, content))
-        else:
-            msgs.extend(_timed_msg_of_bundle(content, now))
-    return msgs
-
-
 class ParseError(Exception):
     """Base error thrown when a packet could not be parsed."""
+
+
+def _timed_msg_of_bundle(
+    bundle: osc_bundle.OscBundle,
+    now: float,
+    max_depth: int = osc_bundle.MAX_BUNDLE_DEPTH,
+) -> list[TimedMessage]:
+    """Returns messages contained in nested bundles as a list of TimedMessage."""
+    if max_depth <= 0:
+        raise ParseError(f"Bundle nesting depth exceeds maximum of {max_depth}")
+    msgs: list[TimedMessage] = []
+    stack: list[tuple[Iterator[Any], float, int]] = [
+        (iter(bundle), bundle.timestamp, 0)
+    ]
+    while stack:
+        contents_iter, timestamp, depth = stack[-1]
+        try:
+            content = next(contents_iter)
+        except StopIteration:
+            stack.pop()
+            continue
+        if type(content) is osc_message.OscMessage:
+            if timestamp == osc_types.IMMEDIATELY or timestamp < now:
+                msgs.append(TimedMessage(now, content))
+            else:
+                msgs.append(TimedMessage(timestamp, content))
+        else:
+            next_depth = depth + 1
+            if next_depth >= max_depth:
+                raise ParseError(f"Bundle nesting depth exceeds maximum of {max_depth}")
+            stack.append((iter(content), content.timestamp, next_depth))
+    return msgs
 
 
 class OscPacket:
