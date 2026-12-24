@@ -140,6 +140,18 @@ class TestOscBundle(unittest.TestCase):
     def test_unknown_type(self):
         osc_bundle.OscBundle(_DGRAM_UNKNOWN_TYPE)
 
+    def test_rejects_missing_bundle_prefix(self):
+        invalid_dgrams = [
+            b"NOTABUND\x00\x00\x00\x00\x00\x00\x00\x01",
+            b"",
+            b"#bundle",
+            b"/SYNC\x00\x00\x00,f\x00\x00?\x00\x00\x00",
+        ]
+        for dgram in invalid_dgrams:
+            with self.subTest(dgram=dgram):
+                with self.assertRaises(osc_bundle.ParseError):
+                    osc_bundle.OscBundle(dgram)
+
 
 if __name__ == "__main__":
     unittest.main()

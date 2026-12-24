@@ -28,6 +28,8 @@ class OscBundle(object):
           ParseError: if the datagram could not be parsed into an OscBundle.
         """
         # Interesting stuff starts after the initial b"#bundle\x00".
+        if not OscBundle.dgram_is_bundle(dgram):
+            raise ParseError("Datagram is not a valid OSC bundle")
         self._dgram = dgram
         index = len(_BUNDLE_PREFIX)
         try:
