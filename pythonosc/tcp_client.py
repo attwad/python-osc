@@ -20,7 +20,7 @@ class TCPClient:
         self,
         address: str,
         port: int,
-        family: socket.AddressFamily = socket.AF_INET,
+        family: socket.AddressFamily = socket.AF_UNSPEC,
         mode: str = MODE_1_1,
         timeout: float | None = 30.0,
     ) -> None:
@@ -39,9 +39,31 @@ class TCPClient:
         self._timeout = timeout
         self._framing = get_framing(mode)
         self._parser = FramingParser(self._framing)
-        self.socket = socket.socket(self.family, socket.SOCK_STREAM)
-        self.socket.settimeout(timeout)
-        self.socket.connect((address, port))
+
+        last_err: OSError | None = None
+        for af, socktype, proto, _canonname, sa in socket.getaddrinfo(
+            address, port, family=family, type=socket.SOCK_STREAM
+        ):
+            sock: socket.socket | None = None
+            try:
+                sock = socket.socket(af, socktype, proto)
+                sock.settimeout(timeout)
+                sock.connect(sa)
+                self.socket = sock
+                self.family = af
+                break
+            except OSError as exc:
+                last_err = exc
+                if sock is not None:
+                    sock.close()
+            except BaseException:
+                if sock is not None:
+                    sock.close()
+                raise
+        else:
+            if last_err is not None:
+                raise last_err
+            raise OSError("getaddrinfo returns an empty list")
 
     def __enter__(self):
         return self
@@ -125,7 +147,7 @@ class AsyncTCPClient:
         self,
         address: str,
         port: int,
-        family: socket.AddressFamily = socket.AF_INET,
+        family: socket.AddressFamily = socket.AF_UNSPEC,
         mode: str = MODE_1_1,
         timeout: float | None = 30.0,
     ) -> None:
@@ -143,6 +165,8 @@ class AsyncTCPClient:
         self._timeout = timeout
         self._framing = get_framing(mode)
         self._parser = FramingParser(self._framing)
+        self.reader: asyncio.StreamReader | None = None
+        self.writer: asyncio.StreamWriter | None = None
 
     async def __aenter__(self):
         await self.__open__()
@@ -150,7 +174,7 @@ class AsyncTCPClient:
 
     async def __open__(self):
         self.reader, self.writer = await asyncio.open_connection(
-            self.address, self.port
+            self.address, self.port, family=self.family
         )
 
     async def __aexit__(self, exc_type, exc_val, exc_tb):
@@ -162,10 +186,14 @@ class AsyncTCPClient:
         Args:
             content: Message or bundle to be sent
         """
+        if self.writer is None:
+            raise RuntimeError("Client is not connected")
         self.writer.write(self._framing.encode(content.dgram))
         return self.writer.drain()
 
     def _read_with_timeout(self, timeout: float | None) -> Awaitable[bytes]:
+        if self.reader is None:
+            raise RuntimeError("Client is not connected")
         return asyncio.wait_for(self.reader.read(16384), timeout)
 
     async def receive(self, timeout: float | None = None) -> List[bytes]:
@@ -178,11 +206,19 @@ class AsyncTCPClient:
 
         return messages
 
-    def close(self) -> Awaitable[None]:
+    async def close(self) -> None:
         self._parser.reset()
-        self.writer.write_eof()
-        self.writer.close()
-        return self.writer.wait_closed()
+        if self.writer is None:
+            return
+        writer = self.writer
+        self.writer = None
+        self.reader = None
+        if writer.can_write_eof():
+            with suppress(OSError):
+                writer.write_eof()
+        writer.close()
+        with suppress(OSError):
+            await writer.wait_closed()
 
 
 class AsyncSimpleTCPClient(AsyncTCPClient):
