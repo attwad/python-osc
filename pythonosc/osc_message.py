@@ -54,8 +54,10 @@ class OscMessage(object):
                     val, index = osc_types.get_float(self._dgram, index)
                 elif param == "d":  # Double.
                     val, index = osc_types.get_double(self._dgram, index)
-                elif param == "s":  # String.
+                elif param in "sS":  # String, or symbol (alternate string).
                     val, index = osc_types.get_string(self._dgram, index)
+                elif param == "c":  # ASCII character, sent as 32 bits.
+                    val, index = osc_types.get_char(self._dgram, index)
                 elif param == "b":  # Blob.
                     val, index = osc_types.get_blob(self._dgram, index)
                 elif param == "r":  # RGBA.
