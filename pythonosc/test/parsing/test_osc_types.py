@@ -51,6 +51,80 @@ class TestString(unittest.TestCase):
     def test_get_string_raises_when_datagram_too_short(self):
         self.assertRaises(osc_types.ParseError, osc_types.get_string, b"abc\x00", 1)
 
+    def test_get_string_raises_without_null_after_start_index(self):
+        self.assertRaises(
+            osc_types.ParseError, osc_types.get_string, b"\x00\x00\x00\x00abcd", 4
+        )
+        self.assertRaises(osc_types.ParseError, osc_types.get_string, b"abc\x00", 8)
+
+    def test_get_string_matches_the_byte_loop(self):
+        # get_string's terminating-null search before bytes.find, kept as the reference.
+        def reference_get_string(dgram, start_index):
+            if start_index < 0:
+                raise osc_types.ParseError("start_index < 0")
+            offset = 0
+            try:
+                while dgram[start_index + offset] != 0:
+                    offset += 1
+                total_len = offset + 1
+                if total_len % 4 != 0:
+                    total_len += 4 - (total_len % 4)
+                if start_index + total_len > len(dgram):
+                    raise osc_types.ParseError("Datagram is too short")
+                data_str = dgram[start_index : start_index + offset]
+                return data_str.decode("utf-8"), start_index + total_len
+            except UnicodeDecodeError as error:
+                raise osc_types.ParseError(
+                    f"Could not decode OSC string: {error}"
+                ) from error
+            except IndexError as ie:
+                raise osc_types.ParseError(f"Could not parse datagram {ie}")
+            except TypeError as te:
+                raise osc_types.ParseError(f"Could not parse datagram {te}")
+
+        def outcome(get_string, dgram, start_index):
+            try:
+                return get_string(dgram, start_index)
+            except Exception as error:
+                return type(error), str(error)
+
+        cases = [
+            (b"abc\x00", 0),
+            (b"abc\x00", 1),
+            (b"abc\x00", 8),
+            (b"abcd", 0),
+            (b"\x00\x00\x00\x00abcd", 4),
+            (b"", 0),
+            (b"\xff\x00\x00\x00", 0),
+            (b"skip" + osc_types.write_string("café 🎵") + b"tail", 4),
+            (bytearray(b"ab\x00\x00"), 0),
+            (bytearray(b"abcd"), 0),
+            (memoryview(b"ab\x00\x00"), 0),
+            ("ab\x00\x00", 0),
+            ([97, 0, 0, 0], 0),
+            ((97, 0, 0, 0), 0),
+            (True, 0),
+            (None, 0),
+            (42, 0),
+            (b"ab\x00\x00", 1.0),
+            (b"ab\x00\x00", True),
+            (b"ab\x00\x00", "0"),
+        ]
+        for dgram, start_index in cases:
+            with self.subTest(dgram=dgram, start_index=start_index):
+                self.assertEqual(
+                    outcome(reference_get_string, dgram, start_index),
+                    outcome(osc_types.get_string, dgram, start_index),
+                )
+
+    def test_get_string_long(self):
+        value = "x" * 54321
+        encoded = osc_types.write_string(value)
+        self.assertEqual(
+            (value, 4 + len(encoded)),
+            osc_types.get_string(b"skip" + encoded + b"tail", 4),
+        )
+
     def test_get_string_raises_on_wrong_start_index_negative(self):
         self.assertRaises(osc_types.ParseError, osc_types.get_string, b"abc\x00", -1)
 
