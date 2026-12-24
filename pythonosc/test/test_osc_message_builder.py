@@ -82,6 +82,12 @@ class TestOscMessageBuilder(unittest.TestCase):
         builder.add_arg("this is not a float", builder.ARG_TYPE_FLOAT)
         self.assertRaises(osc_message_builder.BuildError, builder.build)
 
+    def test_build_float_out_of_range_raises(self):
+        for value in (1e40, -1e40):
+            builder = osc_message_builder.OscMessageBuilder(address="/SYNC")
+            builder.add_arg(value)
+            self.assertRaises(osc_message_builder.BuildError, builder.build)
+
     def test_build_noarg_message(self):
         msg = osc_message_builder.OscMessageBuilder(address="/SYNC").build()
         # This reference message was generated with Cycling 74's Max software

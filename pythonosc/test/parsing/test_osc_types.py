@@ -391,6 +391,8 @@ class TestBuildMethods(unittest.TestCase):
 
     def test_float_raises(self):
         self.assertRaises(osc_types.BuildError, osc_types.write_float, "no float")
+        self.assertRaises(osc_types.BuildError, osc_types.write_float, 1e40)
+        self.assertRaises(osc_types.BuildError, osc_types.write_float, -1e40)
 
     def test_blob(self):
         self.assertEqual(b"\x00\x00\x00\x00", osc_types.write_blob(b""))

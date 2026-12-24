@@ -257,7 +257,7 @@ def write_float(val: float) -> bytes:
     """
     try:
         return struct.pack(">f", val)
-    except struct.error as e:
+    except (struct.error, OverflowError) as e:
         raise BuildError(f"Wrong argument value passed: {e}") from e
 
 
