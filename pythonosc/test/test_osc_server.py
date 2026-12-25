@@ -124,6 +124,24 @@ class TestUDPHandler(unittest.TestCase):
             ("127.0.0.1", 8080),
         )
 
+    def test_response_with_four_integers(self):
+        self.dispatcher.map("/SYNC", lambda address: ("/reply", 1, 2, 3, 4))
+        mock_sock = unittest.mock.Mock()
+        osc_server._UDPHandler(
+            (_SIMPLE_MSG_NO_PARAMS, mock_sock), self.client_address, self.server
+        )
+        reply = osc_message.OscMessage(mock_sock.sendto.call_args.args[0])
+        self.assertEqual(reply.params, [1, 2, 3, 4])
+
+    def test_response_with_midi_packet(self):
+        self.dispatcher.map("/SYNC", lambda address: ("/reply", (1, 2, 3, 4)))
+        mock_sock = unittest.mock.Mock()
+        osc_server._UDPHandler(
+            (_SIMPLE_MSG_NO_PARAMS, mock_sock), self.client_address, self.server
+        )
+        reply = osc_message.OscMessage(mock_sock.sendto.call_args.args[0])
+        self.assertEqual(reply.params, [(1, 2, 3, 4)])
+
 
 class TestOscUdpServer(unittest.TestCase):
     @unittest.mock.patch("socket.socket")
@@ -342,6 +360,22 @@ class TestAsyncIOOSCUDPServer(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(cancelled.is_set())
         self.assertFalse(delayed_called)
         self.assertEqual(len(protocol._tasks), 0)
+
+    async def test_reply_with_four_integers(self):
+        disp = dispatcher.Dispatcher()
+        disp.map("/four", lambda address: ("/reply", 1, 2, 3, 4))
+
+        protocol = osc_server.AsyncIOOSCUDPServer._OSCProtocolFactory(disp)
+        transport = unittest.mock.Mock(spec=asyncio.DatagramTransport)
+        transport.is_closing.return_value = False
+        protocol.connection_made(transport)
+
+        msg = osc_message_builder.build_msg("/four")
+        protocol.datagram_received(msg.dgram, ("127.0.0.1", 9000))
+        await asyncio.gather(*list(protocol._tasks))
+
+        reply = osc_message.OscMessage(transport.sendto.call_args.args[0])
+        self.assertEqual(reply.params, [1, 2, 3, 4])
 
     async def test_closing_transport_skips_reply_sendto(self):
         disp = dispatcher.Dispatcher()

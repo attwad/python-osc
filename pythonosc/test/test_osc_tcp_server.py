@@ -112,6 +112,16 @@ class TestTCP_1_1_Handler(unittest.TestCase):
         osc_tcp_server.TCPHandler(mock_sock, self.client_address, self.server)
         mock_sock.sendall.assert_called_with(b"\xc0/SYNC\00\00\00,\00\00\00\xc0")
 
+    def test_response_with_four_integers(self):
+        self.dispatcher.map("/SYNC", lambda address: ("/SYNC", 1, 2, 3, 4))
+        mock_sock = mock.Mock()
+        mock_sock.recv.side_effect = [_SIMPLE_MSG_NO_PARAMS_1_1, b""]
+        osc_tcp_server.TCPHandler(mock_sock, self.client_address, self.server)
+        mock_sock.sendall.assert_called_with(
+            b"\xc0/SYNC\x00\x00\x00,iiii\x00\x00\x00"
+            b"\x00\x00\x00\x01\x00\x00\x00\x02\x00\x00\x00\x03\x00\x00\x00\x04\xc0"
+        )
+
     def test_response_with_args(self):
         def respond(*args, **kwargs):
             return (
@@ -363,6 +373,17 @@ class TestAsync1_1Handler(unittest.IsolatedAsyncioTestCase):
             self.server, self.mock_reader, self.mock_writer
         )
         self.mock_writer.write.assert_called_with(b"\xc0/SYNC\00\00\00,\00\00\00\xc0")
+
+    async def test_response_with_four_integers(self):
+        self.dispatcher.map("/SYNC", lambda address: ("/SYNC", 1, 2, 3, 4))
+        self.mock_reader.read.side_effect = [_SIMPLE_MSG_NO_PARAMS_1_1, b""]
+        await osc_tcp_server.AsyncOSCTCPServer.handle(
+            self.server, self.mock_reader, self.mock_writer
+        )
+        self.mock_writer.write.assert_called_with(
+            b"\xc0/SYNC\x00\x00\x00,iiii\x00\x00\x00"
+            b"\x00\x00\x00\x01\x00\x00\x00\x02\x00\x00\x00\x03\x00\x00\x00\x04\xc0"
+        )
 
     async def test_response_with_args(self):
         def respond(*args, **kwargs):
