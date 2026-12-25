@@ -68,10 +68,17 @@ def get_string(dgram: bytes, start_index: int) -> tuple[str, int]:
     """
     if start_index < 0:
         raise ParseError("start_index < 0")
-    offset = 0
     try:
-        while dgram[start_index + offset] != 0:
-            offset += 1
+        # bytes.find scans in C, where the loop below costs ~70 ns per byte.
+        # The loop still runs on a missing null or another type, so they raise as before.
+        fast = isinstance(dgram, (bytes, bytearray)) and isinstance(start_index, int)
+        end = dgram.find(0, start_index) if fast else -1
+        if end >= 0:
+            offset = end - start_index
+        else:
+            offset = 0
+            while dgram[start_index + offset] != 0:
+                offset += 1
 
         # OSC spec: "followed by a null, followed by 0-3 additional null characters
         # to make the total number of bits a multiple of 32"
