@@ -38,7 +38,8 @@ class _UDPHandler(socketserver.BaseRequestHandler):
         for r in resp:
             if not isinstance(r, tuple):
                 r = [r]
-            msg = build_msg(r[0], r[1:])
+            # A list, as build_msg() takes a tuple of 4 bytes for a MIDI packet.
+            msg = build_msg(r[0], list(r[1:]))
             self.socket.sendto(msg.dgram, self.client_address)
 
 
@@ -202,7 +203,8 @@ class AsyncIOOSCUDPServer:
             for r in resp:
                 if not isinstance(r, tuple):
                     r = [r]
-                msg = build_msg(r[0], r[1:])
+                # A list, as build_msg() takes a tuple of 4 bytes for a MIDI packet.
+                msg = build_msg(r[0], list(r[1:]))
                 self.transport.sendto(msg.dgram, client_address)
 
         def datagram_received(

@@ -5,6 +5,10 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/) and this p
 
 ## Unreleased
 
+### Fixed
+
+- Send four small integers returned by a handler as four arguments again, not as one MIDI packet.
+
 
 ## [2.0.0]
 

@@ -101,7 +101,8 @@ class TCPHandler(socketserver.BaseRequestHandler):
                 for r in resp:
                     if not isinstance(r, tuple):
                         r = [r]
-                    msg = osc_message_builder.build_msg(r[0], r[1:])
+                    # A list, as build_msg() takes a tuple of 4 bytes for a MIDI packet.
+                    msg = osc_message_builder.build_msg(r[0], list(r[1:]))
                     self.request.sendall(self.server.framing.encode(msg.dgram))
 
 
@@ -259,6 +260,7 @@ class AsyncOSCTCPServer:
                 for r in result:
                     if not isinstance(r, tuple):
                         r = [r]
-                    msg = osc_message_builder.build_msg(r[0], r[1:])
+                    # A list, as build_msg() takes a tuple of 4 bytes for a MIDI packet.
+                    msg = osc_message_builder.build_msg(r[0], list(r[1:]))
                     writer.write(self.framing.encode(msg.dgram))
                     await writer.drain()
