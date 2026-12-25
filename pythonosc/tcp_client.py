@@ -106,13 +106,18 @@ class TCPClient:
         effective_timeout = timeout if timeout is not None else self._timeout
         self.socket.settimeout(effective_timeout)
 
-        with suppress(TimeoutError):
-            while not messages and (chunk := self.socket.recv(16384)):
-                try:
-                    messages.extend(self._parser.feed(chunk))
-                except (slip.ProtocolError, ValueError):
-                    self._parser.reset()
-                    raise
+        try:
+            # BlockingIOError: a timeout of 0 makes the socket non-blocking.
+            with suppress(TimeoutError, BlockingIOError):
+                while not messages and (chunk := self.socket.recv(16384)):
+                    try:
+                        messages.extend(self._parser.feed(chunk))
+                    except (slip.ProtocolError, ValueError):
+                        self._parser.reset()
+                        raise
+        finally:
+            # The override applies to this call only, not to later send() calls.
+            self.socket.settimeout(self._timeout)
 
         return messages
 
