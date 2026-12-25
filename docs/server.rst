@@ -115,8 +115,10 @@ This mode comes without a main loop. You only have the OSC server running in the
     ip = "127.0.0.1"
     port = 1337
 
-    server = AsyncIOOSCUDPServer((ip, port), dispatcher, asyncio.get_event_loop())
-    server.serve()
+    loop = asyncio.new_event_loop()
+    server = AsyncIOOSCUDPServer((ip, port), dispatcher, loop)
+    server.serve()  # Create datagram endpoint and return
+    loop.run_forever()
 
 
 Server Module Documentation
