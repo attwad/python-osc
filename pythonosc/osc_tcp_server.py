@@ -20,13 +20,14 @@ Those servers are using the standard socketserver from the standard library:
 http://docs.python.org/library/socketserver.html
 
 
-Alternatively, the AsyncIOOSCTCPServer server can be integrated with an
+Alternatively, the AsyncOSCTCPServer server can be integrated with an
 asyncio event loop:
 
-loop = asyncio.get_event_loop()
-server = AsyncIOOSCTCPServer(server_address, dispatcher)
-server.serve()
-loop.run_forever()
+async def main():
+    async with AsyncOSCTCPServer(ip, port, dispatcher) as server:
+        await server.start()  # Serves until the task is cancelled
+
+asyncio.run(main())
 
 """
 
