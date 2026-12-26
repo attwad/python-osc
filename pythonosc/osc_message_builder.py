@@ -1,5 +1,6 @@
 """Build OSC messages for client applications."""
 
+import numbers
 from collections.abc import Iterable
 from typing import Any
 
@@ -16,6 +17,7 @@ ArgValue = (
     | bool
     | int
     | float
+    | numbers.Real
     | osc_types.MidiPacket
     | list[Any]
     | tuple[Any, ...]
@@ -151,12 +153,12 @@ class OscMessageBuilder:
             arg_type = self.ARG_TYPE_TRUE
         elif arg_value is False:
             arg_type = self.ARG_TYPE_FALSE
-        elif isinstance(arg_value, int):
-            if -(2**31) <= arg_value < 2**31:
+        elif isinstance(arg_value, numbers.Integral):
+            if -(2**31) <= int(arg_value) < 2**31:
                 arg_type = self.ARG_TYPE_INT
             else:
                 arg_type = self.ARG_TYPE_INT64
-        elif isinstance(arg_value, float):
+        elif isinstance(arg_value, numbers.Real):
             arg_type = self.ARG_TYPE_FLOAT
         elif isinstance(arg_value, tuple) and len(arg_value) == 4:
             arg_type = self.ARG_TYPE_MIDI
@@ -195,9 +197,15 @@ class OscMessageBuilder:
                 if arg_type == self.ARG_TYPE_STRING:
                     dgram += osc_types.write_string(value)  # type: ignore[arg-type]
                 elif arg_type == self.ARG_TYPE_INT:
-                    dgram += osc_types.write_int(value)  # type: ignore[arg-type]
+                    int_value = (
+                        int(value) if isinstance(value, numbers.Integral) else value
+                    )
+                    dgram += osc_types.write_int(int_value)  # type: ignore[arg-type]
                 elif arg_type == self.ARG_TYPE_INT64:
-                    dgram += osc_types.write_int64(value)  # type: ignore[arg-type]
+                    int64_value = (
+                        int(value) if isinstance(value, numbers.Integral) else value
+                    )
+                    dgram += osc_types.write_int64(int64_value)  # type: ignore[arg-type]
                 elif arg_type == self.ARG_TYPE_FLOAT:
                     dgram += osc_types.write_float(value)  # type: ignore[arg-type]
                 elif arg_type == self.ARG_TYPE_DOUBLE:
@@ -205,9 +213,20 @@ class OscMessageBuilder:
                 elif arg_type == self.ARG_TYPE_BLOB:
                     dgram += osc_types.write_blob(value)  # type: ignore[arg-type]
                 elif arg_type == self.ARG_TYPE_RGBA:
-                    dgram += osc_types.write_rgba(value)  # type: ignore[arg-type]
+                    rgba_value = (
+                        int(value) if isinstance(value, numbers.Integral) else value
+                    )
+                    dgram += osc_types.write_rgba(rgba_value)  # type: ignore[arg-type]
                 elif arg_type == self.ARG_TYPE_MIDI:
-                    dgram += osc_types.write_midi(value)  # type: ignore[arg-type]
+                    midi_value = (
+                        tuple(
+                            int(part) if isinstance(part, numbers.Integral) else part
+                            for part in value
+                        )
+                        if isinstance(value, tuple)
+                        else value
+                    )
+                    dgram += osc_types.write_midi(midi_value)  # type: ignore[arg-type]
                 elif arg_type in (
                     self.ARG_TYPE_TRUE,
                     self.ARG_TYPE_FALSE,
@@ -230,7 +249,9 @@ def _is_midi_packet(value: Any) -> bool:
         isinstance(value, tuple)
         and len(value) == 4
         and all(
-            isinstance(part, int) and not isinstance(part, bool) and 0 <= part <= 255
+            isinstance(part, numbers.Integral)
+            and not isinstance(part, bool)
+            and 0 <= int(part) <= 255
             for part in value
         )
     )

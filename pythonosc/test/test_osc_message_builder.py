@@ -1,4 +1,7 @@
+import fractions
+import numbers
 import unittest
+from typing import Any
 
 from pythonosc import osc_message_builder
 
@@ -205,6 +208,108 @@ class TestOscMessageBuilder(unittest.TestCase):
         builder.add_arg(b"", builder.ARG_TYPE_BLOB)
         msg = builder.build()
         self.assertEqual([b"", b""], msg.params)
+
+    def test_inferred_numbers_real_and_integral(self):
+        class RealScalar:
+            def __init__(self, value: float) -> None:
+                self._value = value
+
+            def __float__(self) -> float:
+                return self._value
+
+        class IntegralScalar:
+            def __init__(self, value: int) -> None:
+                self._value = value
+
+            def __int__(self) -> int:
+                return self._value
+
+        class IntegralWithIndex:
+            def __init__(self, value: int) -> None:
+                self._value = value
+
+            def __int__(self) -> int:
+                return self._value
+
+            def __index__(self) -> int:
+                return self._value
+
+        numbers.Real.register(RealScalar)
+        numbers.Integral.register(IntegralScalar)
+        numbers.Integral.register(IntegralWithIndex)
+
+        real_values: list[Any] = [
+            RealScalar(0.5938088),
+            RealScalar(0.6697440937739355),
+            fractions.Fraction(1, 4),
+        ]
+        for value in real_values:
+            with self.subTest(value=value):
+                msg = osc_message_builder.build_msg("/vcs/Amp1/1", value)
+                expected = osc_message_builder.build_msg("/vcs/Amp1/1", float(value))
+                self.assertEqual(msg.dgram, expected.dgram)
+
+        msg_list = osc_message_builder.build_msg("/floats", [real_values])
+        expected_list = osc_message_builder.build_msg(
+            "/floats", [[float(v) for v in real_values]]
+        )
+        self.assertEqual(msg_list.dgram, expected_list.dgram)
+
+        overflow_values: tuple[Any, ...] = (
+            RealScalar(1e40),
+            fractions.Fraction(10**400, 1),
+        )
+        for overflow_val in overflow_values:
+            with self.subTest(overflow_val=overflow_val):
+                with self.assertRaises(osc_message_builder.BuildError):
+                    osc_message_builder.build_msg("/overflow", overflow_val)
+
+        for int_val in (-(2**31) - 1, -(2**31), 42, 2**31 - 1, 2**31):
+            with self.subTest(int_val=int_val):
+                wrapped: Any = IntegralScalar(int_val)
+                msg = osc_message_builder.build_msg("/int", wrapped)
+                expected = osc_message_builder.build_msg("/int", int_val)
+                self.assertEqual(msg.dgram, expected.dgram)
+
+        expected_midi = osc_message_builder.build_msg("/midi", (1, 145, 36, 125))
+        midi_tuples: list[Any] = [
+            (
+                IntegralScalar(1),
+                IntegralScalar(145),
+                IntegralScalar(36),
+                IntegralScalar(125),
+            ),
+            (
+                IntegralWithIndex(1),
+                IntegralWithIndex(145),
+                IntegralWithIndex(36),
+                IntegralWithIndex(125),
+            ),
+            (1, IntegralScalar(145), 36, 125),
+        ]
+        for midi_tuple in midi_tuples:
+            with self.subTest(midi_tuple=midi_tuple):
+                msg = osc_message_builder.build_msg("/midi", midi_tuple)
+                self.assertEqual(msg.dgram, expected_midi.dgram)
+                self.assertEqual(msg.params, [(1, 145, 36, 125)])
+
+                explicit = osc_message_builder.OscMessageBuilder("/midi")
+                explicit.add_arg(midi_tuple, explicit.ARG_TYPE_MIDI)
+                self.assertEqual(explicit.build().dgram, expected_midi.dgram)
+
+        unpacked_ints: Any = (
+            IntegralScalar(0),
+            IntegralScalar(0),
+            IntegralScalar(0),
+            IntegralScalar(256),
+        )
+        self.assertEqual(
+            osc_message_builder.build_msg("/ints", unpacked_ints).params,
+            [0, 0, 0, 256],
+        )
+
+        with self.assertRaises(ValueError):
+            osc_message_builder.build_msg("/complex", 1 + 2j)  # type: ignore[arg-type]
 
 
 if __name__ == "__main__":
