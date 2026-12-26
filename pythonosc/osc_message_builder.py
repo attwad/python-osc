@@ -11,6 +11,8 @@ from pythonosc.parsing import osc_types
 ArgValue = (
     str
     | bytes
+    | bytearray
+    | memoryview
     | bool
     | int
     | float
@@ -143,7 +145,7 @@ class OscMessageBuilder:
         """
         if isinstance(arg_value, str):
             arg_type: str | Any = self.ARG_TYPE_STRING
-        elif isinstance(arg_value, bytes):
+        elif isinstance(arg_value, (bytes, bytearray, memoryview)):
             arg_type = self.ARG_TYPE_BLOB
         elif arg_value is True:
             arg_type = self.ARG_TYPE_TRUE
@@ -249,7 +251,7 @@ def build_msg(
     values: Iterable[Any]
     if (
         not isinstance(value, Iterable)
-        or isinstance(value, (str, bytes))
+        or isinstance(value, (str, bytes, bytearray, memoryview))
         or _is_midi_packet(value)
     ):
         values = [value]

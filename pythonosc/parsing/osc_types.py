@@ -361,14 +361,16 @@ def get_blob(dgram: bytes, start_index: int) -> tuple[bytes, int]:
     return dgram[payload_start:payload_end], next_index
 
 
-def write_blob(val: bytes) -> bytes:
+def write_blob(val: bytes | bytearray | memoryview) -> bytes:
     """Returns the datagram for the given blob parameter value.
 
     Raises:
       - BuildError if the value is not bytes-like or if its size didn't fit an OSC int.
     """
+    if isinstance(val, memoryview):
+        val = val.tobytes()
     if not isinstance(val, (bytes, bytearray)):
-        raise BuildError("Blob value must be bytes or bytearray")
+        raise BuildError("Blob value must be bytes, bytearray or memoryview")
     dgram = write_int(len(val))
     dgram += val
     while len(dgram) % _BLOB_DGRAM_PAD != 0:

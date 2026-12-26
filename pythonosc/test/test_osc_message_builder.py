@@ -147,6 +147,23 @@ class TestOscMessageBuilder(unittest.TestCase):
                 msg = osc_message_builder.build_msg("/args", value)
                 self.assertEqual(msg.params, expected)
 
+    def test_bytearray_and_memoryview_are_blobs(self):
+        for value in (bytearray(b"ab"), memoryview(b"ab")):
+            with self.subTest(value=type(value).__name__):
+                builder = osc_message_builder.OscMessageBuilder("/blob")
+                builder.add_arg(value)
+                self.assertEqual(builder.build().params, [b"ab"])
+                # build_msg must not unpack a blob into integer arguments.
+                msg = osc_message_builder.build_msg("/blob", value)
+                self.assertEqual(msg.params, [b"ab"])
+                msg = osc_message_builder.build_msg("/blob", [value, 42])
+                self.assertEqual(msg.params, [b"ab", 42])
+
+    def test_explicit_blob_accepts_memoryview_slice(self):
+        builder = osc_message_builder.OscMessageBuilder("/blob")
+        builder.add_arg(memoryview(b"abcdef")[1:4], builder.ARG_TYPE_BLOB)
+        self.assertEqual(builder.build().params, [b"bcd"])
+
     def test_build_msg_none_sends_nil(self):
         msg = osc_message_builder.build_msg("/nil", None)
         self.assertEqual(msg.params, [None])
