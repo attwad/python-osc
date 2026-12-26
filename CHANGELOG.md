@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/) and this p
 - Await every coroutine that a handler returns in async dispatch. Objects with an `async __call__` method and functions that return a coroutine did not run before.
 - Send four small integers returned by a handler as four arguments again, not as one MIDI packet.
 - Return an empty list from `TCPClient.receive(timeout=0)` instead of raising `BlockingIOError`, and restore the client timeout after `receive(timeout=...)`.
+- Return data that already arrived from `AsyncTCPClient.receive(timeout=0)`. It returned an empty list on every call.
 
 
 ## [2.0.0]
