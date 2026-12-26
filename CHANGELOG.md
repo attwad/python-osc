@@ -5,15 +5,18 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/) and this p
 
 ## Unreleased
 
+
+## [2.0.1]
+
 ### Fixed
 
 - Stop a set such as `[!x]` in an address pattern from matching the `/` between two address parts.
-- Treat `bytearray` and `memoryview` arguments as OSC blobs instead of
-  rejecting them or unpacking them into integer arguments.
+- Treat `bytearray` and `memoryview` arguments as OSC blobs instead of rejecting them or unpacking them into integer arguments.
 - Await every coroutine that a handler returns in async dispatch. Objects with an `async __call__` method and functions that return a coroutine did not run before.
 - Send four small integers returned by a handler as four arguments again, not as one MIDI packet.
 - Return an empty list from `TCPClient.receive(timeout=0)` instead of raising `BlockingIOError`, and restore the client timeout after `receive(timeout=...)`.
 - Return data that already arrived from `AsyncTCPClient.receive(timeout=0)`. It returned an empty list on every call.
+- Fix asyncio UDP and TCP server documentation and docstring examples for Python 3.14+ and nonexistent class/method names.
 
 
 ## [2.0.0]

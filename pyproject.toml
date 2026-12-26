@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "python-osc"
-version = "2.0.0"
+version = "2.0.1"
 description = "Open Sound Control server and client implementations in pure Python"
 readme = "README.rst"
 requires-python = ">=3.11"
