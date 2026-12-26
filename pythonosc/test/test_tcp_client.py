@@ -524,12 +524,24 @@ class TestAsyncTcpClient(unittest.IsolatedAsyncioTestCase):
     async def test_receive_with_zero_timeout_returns_buffered_data(self):
         msg = osc_message_builder.build_msg("/a")
         reader = asyncio.StreamReader()
-        reader.feed_data(b"\xc0" + msg.dgram + b"\xc0")
+        reader.feed_data(slip.encode(msg.dgram))
         client = tcp_client.AsyncTCPClient("127.0.0.1", 9)
         client.reader = reader
 
         self.assertEqual(await client.receive(timeout=0), [msg.dgram])
         self.assertEqual(await client.receive(timeout=0), [])
+
+    async def test_receive_with_zero_timeout_keeps_a_partial_frame(self):
+        msg = osc_message_builder.build_msg("/a")
+        frame = slip.encode(msg.dgram)
+        reader = asyncio.StreamReader()
+        reader.feed_data(frame[:5])
+        client = tcp_client.AsyncTCPClient("127.0.0.1", 9)
+        client.reader = reader
+
+        self.assertEqual(await client.receive(timeout=0), [])
+        reader.feed_data(frame[5:])
+        self.assertEqual(await client.receive(timeout=0), [msg.dgram])
 
     @mock.patch("asyncio.open_connection")
     async def test_receive_timeout_returns_empty_when_no_data(self, mock_open_conn):
