@@ -5,6 +5,9 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/) and this p
 
 ## Unreleased
 
+### Fixed
+
+- Reject MIDI packet bytes outside `0..255` (and non-integer bytes) with `BuildError` instead of silently wrapping them into a different byte (e.g. `300` became `44` and `-1` became `255`).
 
 ## [2.0.1]
 

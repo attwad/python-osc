@@ -466,10 +466,19 @@ def write_midi(val: MidiPacket) -> bytes:
       - BuildError if the MIDI message could not be converted.
 
     """
-    if len(val) != 4:
-        raise BuildError("MIDI message length is invalid")
     try:
-        value = sum((value & 0xFF) << 8 * (3 - pos) for pos, value in enumerate(val))
+        length = len(val)
+    except TypeError as e:
+        raise BuildError("MIDI message length is invalid") from e
+    if length != 4:
+        raise BuildError("MIDI message length is invalid")
+    for part in val:
+        if isinstance(part, bool) or not isinstance(part, int) or not 0 <= part <= 255:
+            raise BuildError(
+                f"MIDI message bytes must be integers in 0..255, got {part!r}"
+            )
+    try:
+        value = sum(part << 8 * (3 - pos) for pos, part in enumerate(val))
         return struct.pack(">I", value)
     except struct.error as e:
         raise BuildError(f"Wrong argument value passed: {e}") from e
