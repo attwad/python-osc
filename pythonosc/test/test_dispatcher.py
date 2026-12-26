@@ -121,6 +121,20 @@ class TestDispatcher(unittest.IsolatedAsyncioTestCase):
 
         self.sortAndAssertSequenceEqual([], self.dispatcher.handlers_for_address("/*"))
 
+    def test_set_does_not_match_over_slash(self):
+        self.dispatcher.map("/foo/bar", _DummyHandler(1))
+        self.dispatcher.map("/foo-bar", _DummyHandler(2))
+
+        self.sortAndAssertSequenceEqual(
+            [Handler(_DummyHandler(2), [])],
+            self.dispatcher.handlers_for_address("/foo[!x]bar"),
+        )
+        # The range from + to 9 contains both - and /.
+        self.sortAndAssertSequenceEqual(
+            [Handler(_DummyHandler(2), [])],
+            self.dispatcher.handlers_for_address("/foo[+-9]bar"),
+        )
+
     def test_match_middle_star(self):
         self.dispatcher.map("/foo/bar/1", _DummyHandler(1))
         self.dispatcher.map("/foo/bar/2", _DummyHandler(2))

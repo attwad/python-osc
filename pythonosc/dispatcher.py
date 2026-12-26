@@ -34,7 +34,8 @@ def _compile_address_pattern(address_pattern: str) -> re.Pattern[str] | None:
         elif c == "?":
             pattern += "[^/]"
         elif c == "[":
-            pattern += "["
+            # Like * and ?, a set must not match the separator between two parts.
+            pattern += "(?!/)["
             i += 1
             if i < len(address_pattern) and address_pattern[i] == "!":
                 pattern += "^"

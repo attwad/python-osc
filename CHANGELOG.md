@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/) and this p
 
 ### Fixed
 
+- Stop a set such as `[!x]` in an address pattern from matching the `/` between two address parts.
 - Treat `bytearray` and `memoryview` arguments as OSC blobs instead of
   rejecting them or unpacking them into integer arguments.
 - Await every coroutine that a handler returns in async dispatch. Objects with an `async __call__` method and functions that return a coroutine did not run before.
