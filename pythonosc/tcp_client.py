@@ -223,10 +223,12 @@ class AsyncTCPClient:
         self.writer.write(self._framing.encode(content.dgram))
         return self.writer.drain()
 
-    def _read_with_timeout(self, timeout: float | None) -> Awaitable[bytes]:
+    async def _read_with_timeout(self, timeout: float | None) -> bytes:
         if self.reader is None:
             raise RuntimeError("Client is not connected")
-        return asyncio.wait_for(self.reader.read(16384), timeout)
+        # Unlike wait_for(), this returns buffered data when timeout is 0.
+        async with asyncio.timeout(timeout):
+            return await self.reader.read(16384)
 
     async def receive(self, timeout: float | None = None) -> list[bytes]:
         """Receive one or more complete OSC datagrams asynchronously from the TCP stream.
