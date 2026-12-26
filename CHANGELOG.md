@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/) and this p
 ### Fixed
 
 - Send four small integers returned by a handler as four arguments again, not as one MIDI packet.
+- Return an empty list from `TCPClient.receive(timeout=0)` instead of raising `BlockingIOError`, and restore the client timeout after `receive(timeout=...)`.
 
 
 ## [2.0.0]

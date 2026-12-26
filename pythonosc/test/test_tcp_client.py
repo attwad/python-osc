@@ -204,6 +204,13 @@ class TestTcpClient(unittest.TestCase):
             self.assertEqual(client._parser.remaining, b"")
             self.assertEqual(client.receive(), [msg.dgram])
 
+    def test_receive_with_zero_timeout_polls_and_restores_timeout(self):
+        with socket.create_server(("127.0.0.1", 0)) as server:
+            port = server.getsockname()[1]
+            with tcp_client.TCPClient("127.0.0.1", port, timeout=5.0) as client:
+                self.assertEqual(client.receive(timeout=0), [])
+                self.assertEqual(client.socket.gettimeout(), 5.0)
+
 
 class TestAsyncTcpClient(unittest.IsolatedAsyncioTestCase):
     @mock.patch("asyncio.open_connection")
