@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/) and this p
 
 - Treat `bytearray` and `memoryview` arguments as OSC blobs instead of
   rejecting them or unpacking them into integer arguments.
+- Await every coroutine that a handler returns in async dispatch. Objects with an `async __call__` method and functions that return a coroutine did not run before.
 - Send four small integers returned by a handler as four arguments again, not as one MIDI packet.
 - Return an empty list from `TCPClient.receive(timeout=0)` instead of raising `BlockingIOError`, and restore the client timeout after `receive(timeout=...)`.
 
