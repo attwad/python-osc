@@ -360,6 +360,22 @@ class TestDispatcher(unittest.IsolatedAsyncioTestCase):
         )
         self.assertTrue(async_called)
 
+    async def test_async_dispatch_awaits_returned_coroutine(self):
+        class AsyncCallable:
+            async def __call__(self, address, *args):
+                return address, *args
+
+        handler = AsyncCallable()
+        self.dispatcher.map("/test", handler)
+        self.dispatcher.map("/test", lambda address, *args: handler(address, *args))
+
+        msg = OscMessageBuilder("/test")
+        msg.add_arg(1)
+        results = await self.dispatcher.async_call_handlers_for_packet(
+            msg.build().dgram, ("127.0.0.1", 1234)
+        )
+        self.assertEqual([("/test", 1), ("/test", 1)], results)
+
     def test_dynamic_map_during_dispatch(self):
         called = []
 

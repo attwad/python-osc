@@ -3,12 +3,11 @@
 import asyncio
 import collections
 import functools
-import inspect
 import logging
 import re
 import threading
 import time
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Coroutine, Generator
 from typing import (
     Any,
     AnyStr,
@@ -136,6 +135,8 @@ class Handler:
     ) -> None | AnyStr | tuple[AnyStr, ArgValue]:
         """Invokes the associated callback function (asynchronously)
 
+        If the callback returns a coroutine, it is awaited.
+
         Args:
             client_address: Address match that causes the invocation
             message: Message causing invocation
@@ -143,33 +144,12 @@ class Handler:
             The result of the handler function can be None, a string OSC address, or a tuple of the OSC address
             and arguments.
         """
-        cb = self.callback
-        is_async = inspect.iscoroutinefunction(cb)
-
-        if self.needs_reply_address:
-            if self.args:
-                if is_async:
-                    return await cb(
-                        client_address, message.address, self.args, *message
-                    )
-                else:
-                    return cb(client_address, message.address, self.args, *message)
-            else:
-                if is_async:
-                    return await cb(client_address, message.address, *message)
-                else:
-                    return cb(client_address, message.address, *message)
-        else:
-            if self.args:
-                if is_async:
-                    return await cb(message.address, self.args, *message)
-                else:
-                    return cb(message.address, self.args, *message)
-            else:
-                if is_async:
-                    return await cb(message.address, *message)
-                else:
-                    return cb(message.address, *message)
+        result: Any = self.invoke(client_address, message)
+        # iscoroutinefunction() is False for an object with an async __call__ method
+        # and for a function that returns a coroutine, so check the result.
+        if isinstance(result, Coroutine):
+            return await result
+        return result
 
 
 class Dispatcher:
