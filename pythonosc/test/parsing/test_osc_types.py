@@ -404,6 +404,11 @@ class TestBuildMethods(unittest.TestCase):
             osc_types.write_blob(b"\x00\x01\x02\x03"),
         )
 
+    def test_blob_accepts_bytearray_and_memoryview(self):
+        expected = b"\x00\x00\x00\x02\x00\x01\x00\x00"
+        self.assertEqual(expected, osc_types.write_blob(bytearray(b"\x00\x01")))
+        self.assertEqual(expected, osc_types.write_blob(memoryview(b"\x00\x01")))
+
     def test_blob_raises(self):
         self.assertRaises(osc_types.BuildError, osc_types.write_blob, "not bytes")
         self.assertRaises(osc_types.BuildError, osc_types.write_blob, None)
