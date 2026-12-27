@@ -42,18 +42,17 @@ class OscBundleBuilder:
         Raises:
             BuildError: If the bundle could not be built.
         """
-        dgram = b"#bundle\x00"
+        parts: list[bytes] = [b"#bundle\x00"]
         try:
-            dgram += osc_types.write_date(self._timestamp)
+            parts.append(osc_types.write_date(self._timestamp))
             for content in self._contents:
                 if isinstance(content, (osc_message.OscMessage, osc_bundle.OscBundle)):
-                    size = content.size
-                    dgram += osc_types.write_int(size)
-                    dgram += content.dgram
+                    parts.append(osc_types.write_int(content.size))
+                    parts.append(content.dgram)
                 else:
                     raise BuildError(
                         f"Content must be either OscBundle or OscMessage, found {type(content)}"
                     )
-            return osc_bundle.OscBundle(dgram)
-        except osc_types.BuildError as be:
-            raise BuildError(f"Could not build the bundle {be}") from be
+            return osc_bundle.OscBundle(b"".join(parts))
+        except (osc_types.BuildError, osc_bundle.ParseError) as e:
+            raise BuildError(f"Could not build the bundle: {e}") from e

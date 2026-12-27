@@ -2,7 +2,7 @@ import struct
 import time
 import unittest
 
-from pythonosc import osc_bundle, osc_message, osc_packet
+from pythonosc import osc_bundle, osc_bundle_builder, osc_message, osc_packet
 from pythonosc.osc_message_builder import build_msg
 from pythonosc.parsing import ntp, osc_types
 
@@ -72,9 +72,13 @@ class TestOscPacket(unittest.TestCase):
     def test_nested_mess_bundle(self):
         packet = osc_packet.OscPacket(_DGRAM_NESTED_MESS)
         self.assertEqual(4, len(packet.messages))
-        self.assertTrue(packet.messages[0][0], packet.messages[1][0])
-        self.assertTrue(packet.messages[1][0], packet.messages[2][0])
-        self.assertTrue(packet.messages[2][0], packet.messages[3][0])
+        self.assertLessEqual(packet.messages[0].time, packet.messages[1].time)
+        self.assertLessEqual(packet.messages[1].time, packet.messages[2].time)
+        self.assertLessEqual(packet.messages[2].time, packet.messages[3].time)
+        self.assertEqual(
+            ["/1111", "/2222", "/3333", "/4444"],
+            [tm.message.address for tm in packet.messages],
+        )
 
     @staticmethod
     def _wrap_in_nested_bundles(dgram: bytes, depth: int) -> bytes:
@@ -209,6 +213,138 @@ class TestOscPacket(unittest.TestCase):
         by_addr = {tm.message.address: tm for tm in packet.messages}
         self.assertEqual(ntp.Timestamp(10, 0x20000000), by_addr["/outer"].timetag)
         self.assertEqual(ntp.Timestamp(20, 0x40000000), by_addr["/inner"].timetag)
+
+    def test_future_timestamps_sorted_ascending(self):
+        base = time.time()
+        b30 = osc_bundle_builder.OscBundleBuilder(base + 30.0)
+        b30.add_content(build_msg("/t30"))
+        bundle30 = b30.build()
+
+        b10 = osc_bundle_builder.OscBundleBuilder(base + 10.0)
+        b10.add_content(build_msg("/t10"))
+        bundle10 = b10.build()
+
+        b20 = osc_bundle_builder.OscBundleBuilder(base + 20.0)
+        b20.add_content(build_msg("/t20"))
+        bundle20 = b20.build()
+
+        outer = osc_bundle_builder.OscBundleBuilder(osc_bundle_builder.IMMEDIATELY)
+        outer.add_content(bundle30)
+        outer.add_content(bundle10)
+        outer.add_content(build_msg("/now"))
+        outer.add_content(bundle20)
+        packet = osc_packet.OscPacket(outer.build().dgram)
+
+        self.assertEqual(
+            ["/now", "/t10", "/t20", "/t30"],
+            [tm.message.address for tm in packet.messages],
+        )
+        times = [tm.time for tm in packet.messages]
+        self.assertLess(times[0], times[1])
+        self.assertLess(times[1], times[2])
+        self.assertLess(times[2], times[3])
+        self.assertEqual(bundle10.timestamp, packet.messages[1].time)
+        self.assertEqual(bundle20.timestamp, packet.messages[2].time)
+        self.assertEqual(bundle30.timestamp, packet.messages[3].time)
+
+    def test_nested_bundle_clamped_to_enclosing_future_bundle(self):
+        base = time.time()
+        t_outer = base + 60.0
+        t_earlier = base + 30.0
+        t_later = base + 120.0
+
+        inner_imm_builder = osc_bundle_builder.OscBundleBuilder(
+            osc_bundle_builder.IMMEDIATELY
+        )
+        inner_imm_builder.add_content(build_msg("/inner_imm"))
+        inner_imm = inner_imm_builder.build()
+
+        inner_earlier_builder = osc_bundle_builder.OscBundleBuilder(t_earlier)
+        inner_earlier_builder.add_content(build_msg("/inner_earlier"))
+        inner_earlier = inner_earlier_builder.build()
+
+        past_timetag = ntp.Timestamp(10, 0x20000000)
+        inner_past_builder = osc_bundle_builder.OscBundleBuilder(past_timetag)
+        inner_past_builder.add_content(build_msg("/inner_past"))
+        inner_past = inner_past_builder.build()
+
+        inner_later_builder = osc_bundle_builder.OscBundleBuilder(t_later)
+        inner_later_builder.add_content(build_msg("/inner_later"))
+        inner_later = inner_later_builder.build()
+
+        outer_builder = osc_bundle_builder.OscBundleBuilder(t_outer)
+        outer_builder.add_content(build_msg("/outer"))
+        outer_builder.add_content(inner_imm)
+        outer_builder.add_content(inner_earlier)
+        outer_builder.add_content(inner_past)
+        outer_builder.add_content(inner_later)
+        outer_bundle = outer_builder.build()
+
+        packet = osc_packet.OscPacket(outer_bundle.dgram)
+        by_addr = {tm.message.address: tm for tm in packet.messages}
+
+        # Outer and all earlier/immediate/past inner bundles execute at outer's time.
+        for addr in ("/outer", "/inner_imm", "/inner_earlier", "/inner_past"):
+            self.assertEqual(outer_bundle.timestamp, by_addr[addr].time)
+        # Later inner bundle executes at its own later time.
+        self.assertEqual(inner_later.timestamp, by_addr["/inner_later"].time)
+        self.assertGreater(by_addr["/inner_later"].time, outer_bundle.timestamp)
+
+        # Each inner message preserves its own bundle's timetag and raw timestamp.
+        self.assertEqual(ntp.Timestamp(0, 1), by_addr["/inner_imm"].timetag)
+        self.assertEqual(osc_types.IMMEDIATELY, by_addr["/inner_imm"].timestamp)
+
+        self.assertEqual(inner_earlier.timetag, by_addr["/inner_earlier"].timetag)
+        self.assertEqual(inner_earlier.timestamp, by_addr["/inner_earlier"].timestamp)
+
+        self.assertEqual(past_timetag, by_addr["/inner_past"].timetag)
+        self.assertEqual(inner_past.timestamp, by_addr["/inner_past"].timestamp)
+
+        self.assertEqual(inner_later.timetag, by_addr["/inner_later"].timetag)
+        self.assertEqual(inner_later.timestamp, by_addr["/inner_later"].timestamp)
+
+    def test_multilevel_nested_bundle_clamping(self):
+        base = time.time()
+        leaf_earlier_builder = osc_bundle_builder.OscBundleBuilder(base + 90.0)
+        leaf_earlier_builder.add_content(build_msg("/leaf_earlier"))
+        leaf_earlier = leaf_earlier_builder.build()
+
+        leaf_imm_builder = osc_bundle_builder.OscBundleBuilder(
+            osc_bundle_builder.IMMEDIATELY
+        )
+        leaf_imm_builder.add_content(build_msg("/leaf_imm"))
+        leaf_imm = leaf_imm_builder.build()
+
+        middle_builder = osc_bundle_builder.OscBundleBuilder(base + 120.0)
+        middle_builder.add_content(leaf_earlier)
+        middle_builder.add_content(leaf_imm)
+        middle = middle_builder.build()
+
+        outer_builder = osc_bundle_builder.OscBundleBuilder(base + 60.0)
+        outer_builder.add_content(build_msg("/outer"))
+        outer_builder.add_content(middle)
+        outer = outer_builder.build()
+
+        packet = osc_packet.OscPacket(outer.dgram)
+        by_addr = {tm.message.address: tm for tm in packet.messages}
+
+        self.assertEqual(outer.timestamp, by_addr["/outer"].time)
+        self.assertEqual(middle.timestamp, by_addr["/leaf_earlier"].time)
+        self.assertEqual(middle.timestamp, by_addr["/leaf_imm"].time)
+        self.assertEqual(leaf_earlier.timetag, by_addr["/leaf_earlier"].timetag)
+        self.assertEqual(ntp.Timestamp(0, 1), by_addr["/leaf_imm"].timetag)
+
+    def test_timed_msg_of_bundle_handles_osc_message_subclass(self):
+        class CustomMessage(osc_message.OscMessage):
+            pass
+
+        sub_msg = CustomMessage(build_msg("/sub", 1).dgram)
+        bundle = osc_bundle.OscBundle(_DGRAM_EMPTY_BUNDLE)
+        bundle._contents = [sub_msg]
+        msgs = osc_packet._timed_msg_of_bundle(bundle, 100.0)
+        self.assertEqual(1, len(msgs))
+        self.assertIs(sub_msg, msgs[0].message)
+        self.assertEqual(100.0, msgs[0].time)
 
 
 if __name__ == "__main__":

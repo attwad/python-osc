@@ -86,6 +86,13 @@ To protect against malicious or corrupted deeply nested payloads,
 {data}`~pythonosc.osc_bundle.MAX_BUNDLE_DEPTH` (64) and raises
 {exc}`~pythonosc.osc_bundle.ParseError` if exceeded.
 
+Per the OSC 1.0 specification, when nested bundles are unpacked via
+{class}`~pythonosc.osc_packet.OscPacket`, an inner bundle's effective execution
+time is clamped so it never executes before its enclosing bundle (even if the
+inner bundle has an earlier timestamp or {data}`~pythonosc.osc_bundle_builder.IMMEDIATELY`),
+while the inner bundle's original `timetag` and `timestamp` metadata are
+preserved on each {class}`~pythonosc.osc_packet.TimedMessage`.
+
 See `examples/osc_bundle.py` for a complete runnable script.
 
 ## Bundle Module Documentation

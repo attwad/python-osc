@@ -1,7 +1,7 @@
 import unittest
 from typing import Any, cast
 
-from pythonosc import osc_bundle_builder, osc_message_builder
+from pythonosc import osc_bundle, osc_bundle_builder, osc_message, osc_message_builder
 from pythonosc.parsing import ntp, osc_types
 
 
@@ -96,6 +96,33 @@ class TestOscBundleBuilder(unittest.TestCase):
             ):
                 osc_bundle_builder.OscBundleBuilder(invalid).build()
             self.assertIsInstance(cm.exception.__cause__, osc_types.BuildError)
+
+    def test_build_exceeding_max_bundle_depth_raises_build_error(self) -> None:
+        current: osc_bundle.OscBundle | osc_message.OscMessage = (
+            osc_message_builder.build_msg("/a")
+        )
+        for _ in range(osc_bundle.MAX_BUNDLE_DEPTH):
+            builder = osc_bundle_builder.OscBundleBuilder(
+                osc_bundle_builder.IMMEDIATELY
+            )
+            builder.add_content(current)
+            current = builder.build()
+
+        too_deep = osc_bundle_builder.OscBundleBuilder(osc_bundle_builder.IMMEDIATELY)
+        too_deep.add_content(current)
+        with self.assertRaises(osc_bundle_builder.BuildError) as cm:
+            too_deep.build()
+        self.assertIsInstance(cm.exception.__cause__, osc_bundle.ParseError)
+
+    def test_build_with_unaligned_message_raises_build_error(self) -> None:
+        # Real-world Reaktor 5.8 datagram: 14 bytes (not a multiple of 4).
+        unaligned_msg = osc_message.OscMessage(b"/FB\x00,f\x00\x00>xca=q")
+        self.assertNotEqual(0, unaligned_msg.size % 4)
+        builder = osc_bundle_builder.OscBundleBuilder(osc_bundle_builder.IMMEDIATELY)
+        builder.add_content(unaligned_msg)
+        with self.assertRaises(osc_bundle_builder.BuildError) as cm:
+            builder.build()
+        self.assertIsInstance(cm.exception.__cause__, osc_bundle.ParseError)
 
 
 if __name__ == "__main__":
