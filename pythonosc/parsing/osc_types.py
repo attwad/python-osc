@@ -472,16 +472,14 @@ def write_midi(val: MidiPacket) -> bytes:
         raise BuildError("MIDI message length is invalid") from e
     if length != 4:
         raise BuildError("MIDI message length is invalid")
+    dgram = bytearray()
     for part in val:
         if isinstance(part, bool) or not isinstance(part, int) or not 0 <= part <= 255:
             raise BuildError(
                 f"MIDI message bytes must be integers in 0..255, got {part!r}"
             )
-    try:
-        value = sum(part << 8 * (3 - pos) for pos, part in enumerate(val))
-        return struct.pack(">I", value)
-    except struct.error as e:
-        raise BuildError(f"Wrong argument value passed: {e}") from e
+        dgram.append(part)
+    return bytes(dgram)
 
 
 def get_midi(dgram: bytes, start_index: int) -> tuple[MidiPacket, int]:
