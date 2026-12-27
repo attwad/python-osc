@@ -1,7 +1,7 @@
 """Build OSC bundles for client applications."""
 
 from pythonosc import osc_bundle, osc_message
-from pythonosc.parsing import osc_types
+from pythonosc.parsing import ntp, osc_types
 
 #: Shortcut to specify an immediate execution of messages in the bundle.
 IMMEDIATELY = osc_types.IMMEDIATELY
@@ -14,12 +14,13 @@ class BuildError(Exception):
 class OscBundleBuilder:
     """Builds arbitrary OscBundle instances."""
 
-    def __init__(self, timestamp: int | float) -> None:
+    def __init__(self, timestamp: int | float | ntp.Timestamp) -> None:
         """Build a new bundle with the associated timestamp.
 
         Args:
             timestamp: System time represented as a floating point number of
-                seconds since the epoch in UTC, or :data:`IMMEDIATELY`.
+                seconds since the epoch in UTC, :data:`IMMEDIATELY`, or an
+                exact 64-bit :class:`~pythonosc.parsing.ntp.Timestamp`.
         """
         self._timestamp = timestamp
         self._contents: list[osc_bundle.OscBundle | osc_message.OscMessage] = []

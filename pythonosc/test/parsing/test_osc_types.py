@@ -1,8 +1,9 @@
 """Unit tests for the osc_types module."""
 
+import struct
 import unittest
 from datetime import datetime
-from typing import cast
+from typing import Any, cast
 
 from pythonosc.parsing import ntp, osc_types
 
@@ -466,6 +467,46 @@ class TestNTPTimestamp(unittest.TestCase):
         time = 1569899476.167749  # known round(time.time(), 6)
         timetag = b"\xe1=BT*\xf1\x98\x00"
         self.assertEqual(timetag, osc_types.write_date(time))
+
+    def test_write_date_ntp_timestamp_lossless(self):
+        cases = [
+            (ntp.Timestamp(0, 1), ntp.IMMEDIATELY),
+            (ntp.Timestamp(0, 0), b"\x00\x00\x00\x00\x00\x00\x00\x00"),
+            (ntp.Timestamp(1, 0x80000001), struct.pack(">II", 1, 0x80000001)),
+            (
+                ntp.Timestamp(3_900_000_000, 0x12345679),
+                struct.pack(">II", 3_900_000_000, 0x12345679),
+            ),
+            (ntp.Timestamp(2**32 - 1, 2**32 - 1), b"\xff\xff\xff\xff\xff\xff\xff\xff"),
+        ]
+        for ts, expected in cases:
+            with self.subTest(timestamp=ts):
+                encoded = osc_types.write_date(ts)
+                self.assertEqual(expected, encoded)
+                raw, next_index = osc_types.get_uint64(encoded, 0)
+                self.assertEqual(8, next_index)
+                self.assertEqual(ts, ntp.parse_timestamp(raw))
+
+    def test_write_date_ntp_timestamp_rejects_invalid(self):
+        invalid_cases: list[Any] = [
+            ntp.Timestamp(-1, 0),
+            ntp.Timestamp(0, -1),
+            ntp.Timestamp(2**32, 0),
+            ntp.Timestamp(0, 2**32),
+            ntp.Timestamp(True, 0),
+            ntp.Timestamp(0, False),
+            ntp.Timestamp(cast(Any, 1.5), 0),
+            ntp.Timestamp(0, cast(Any, 0.5)),
+            ntp.Timestamp(cast(Any, "0"), 0),
+            ntp.Timestamp(cast(Any, None), 0),
+            (0, 1),
+        ]
+        for invalid in invalid_cases:
+            with (
+                self.subTest(timestamp=invalid),
+                self.assertRaises(osc_types.BuildError),
+            ):
+                osc_types.write_date(invalid)
 
 
 class TestBuildMethods(unittest.TestCase):

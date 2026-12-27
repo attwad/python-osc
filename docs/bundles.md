@@ -13,11 +13,14 @@ scheduled for the same execution time.
 
 ## Building Bundles
 
-Create an {class}`~pythonosc.osc_bundle_builder.OscBundleBuilder` with either
-{data}`~pythonosc.osc_bundle_builder.IMMEDIATELY` or a Unix timestamp (seconds
-since the UTC epoch, e.g. `time.time() + 1.0`), add messages or nested
-sub-bundles with {meth}`~pythonosc.osc_bundle_builder.OscBundleBuilder.add_content`,
-and call {meth}`~pythonosc.osc_bundle_builder.OscBundleBuilder.build`:
+Create an {class}`~pythonosc.osc_bundle_builder.OscBundleBuilder` with
+{data}`~pythonosc.osc_bundle_builder.IMMEDIATELY`, a Unix timestamp (seconds
+since the UTC epoch, e.g. `time.time() + 1.0`), or an exact 64-bit
+{class}`~pythonosc.parsing.ntp.Timestamp` (encoded losslessly without
+floating-point conversion, useful for sub-microsecond precision or
+relative/uptime clocks), add messages or nested sub-bundles with
+{meth}`~pythonosc.osc_bundle_builder.OscBundleBuilder.add_content`, and call
+{meth}`~pythonosc.osc_bundle_builder.OscBundleBuilder.build`:
 
 ```python
 import time
