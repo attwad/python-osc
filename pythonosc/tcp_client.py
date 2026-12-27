@@ -2,9 +2,11 @@
 
 import asyncio
 import socket
+import time
 from collections.abc import AsyncGenerator, Awaitable, Generator, Iterable
 from contextlib import suppress
-from typing import Any
+from types import TracebackType
+from typing import Any, Self
 
 from pythonosc.dispatcher import Dispatcher
 from pythonosc.osc_bundle import OscBundle
@@ -25,6 +27,7 @@ class TCPClient:
         family: socket.AddressFamily = socket.AF_UNSPEC,
         mode: str = MODE_1_1,
         timeout: float | None = 30.0,
+        max_buffer_size: int = 1048576,
     ) -> None:
         """Initialize client
 
@@ -34,6 +37,7 @@ class TCPClient:
             family: Address family for the socket (e.g., socket.AF_INET or socket.AF_INET6)
             mode: OSC framing mode ("1.0" for length-prefixed, "1.1" for SLIP)
             timeout: Default timeout in seconds for socket operations
+            max_buffer_size: Maximum size in bytes of the framing parser's internal buffer
         """
 
         self.address = address
@@ -41,7 +45,7 @@ class TCPClient:
         self.family = family
         self._timeout = timeout
         self._framing = get_framing(mode)
-        self._parser = FramingParser(self._framing)
+        self._parser = FramingParser(self._framing, max_buffer_size=max_buffer_size)
 
         last_err: OSError | None = None
         for af, socktype, proto, _canonname, sa in socket.getaddrinfo(
@@ -68,10 +72,15 @@ class TCPClient:
                 raise last_err
             raise OSError("getaddrinfo returns an empty list")
 
-    def __enter__(self):
+    def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, exc_type, exc_val, exc_tb):
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> None:
         self.close()
 
     def send(self, content: OscMessage | OscBundle) -> None:
@@ -89,8 +98,8 @@ class TCPClient:
         or an empty list on timeout or EOF.
 
         Args:
-            timeout: Timeout in seconds for socket operations. Defaults to the
-                client timeout when ``None``.
+            timeout: Total timeout in seconds for the receive operation.
+                Defaults to the client timeout when ``None``.
 
         Returns:
             List of raw decoded OSC datagram bytes.
@@ -104,12 +113,24 @@ class TCPClient:
         """
         messages: list[bytes] = []
         effective_timeout = timeout if timeout is not None else self._timeout
-        self.socket.settimeout(effective_timeout)
+        deadline: float | None = None
+        if effective_timeout is not None and effective_timeout > 0:
+            deadline = time.monotonic() + effective_timeout
+        else:
+            self.socket.settimeout(effective_timeout)
 
         try:
             # BlockingIOError: a timeout of 0 makes the socket non-blocking.
             with suppress(TimeoutError, BlockingIOError):
-                while not messages and (chunk := self.socket.recv(16384)):
+                while not messages:
+                    if deadline is not None:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            break
+                        self.socket.settimeout(remaining)
+                    chunk = self.socket.recv(16384)
+                    if not chunk:
+                        break
                     try:
                         messages.extend(self._parser.feed(chunk))
                     except (slip.ProtocolError, ValueError):
@@ -121,7 +142,7 @@ class TCPClient:
 
         return messages
 
-    def close(self):
+    def close(self) -> None:
         self._parser.reset()
         self.socket.close()
 
@@ -155,8 +176,10 @@ class SimpleTCPClient(TCPClient):
 class TCPDispatchClient(SimpleTCPClient):
     """OSC TCP Client that includes a :class:`~pythonosc.dispatcher.Dispatcher` for handling responses and other messages from the server"""
 
-    def __init__(self, *args: Any, dispatcher: Dispatcher | None = None, **kwargs: Any):
-        self.dispatcher = dispatcher or Dispatcher()
+    def __init__(
+        self, *args: Any, dispatcher: Dispatcher | None = None, **kwargs: Any
+    ) -> None:
+        self.dispatcher = dispatcher if dispatcher is not None else Dispatcher()
         super().__init__(*args, **kwargs)
 
     def handle_messages(self, timeout_sec: float | None = None) -> None:
@@ -183,6 +206,7 @@ class AsyncTCPClient:
         family: socket.AddressFamily = socket.AF_UNSPEC,
         mode: str = MODE_1_1,
         timeout: float | None = 30.0,
+        max_buffer_size: int = 1048576,
     ) -> None:
         """Initialize client
 
@@ -192,17 +216,18 @@ class AsyncTCPClient:
             family: Address family for the socket (e.g., socket.AF_INET or socket.AF_INET6)
             mode: OSC framing mode ("1.0" for length-prefixed, "1.1" for SLIP)
             timeout: Default timeout in seconds for socket operations
+            max_buffer_size: Maximum size in bytes of the framing parser's internal buffer
         """
         self.address: str = address
         self.port: int = port
         self.family: socket.AddressFamily = family
         self._timeout = timeout
         self._framing = get_framing(mode)
-        self._parser = FramingParser(self._framing)
+        self._parser = FramingParser(self._framing, max_buffer_size=max_buffer_size)
         self.reader: asyncio.StreamReader | None = None
         self.writer: asyncio.StreamWriter | None = None
 
-    async def __aenter__(self):
+    async def __aenter__(self) -> Self:
         await self.__open__()
         return self
 
@@ -212,7 +237,12 @@ class AsyncTCPClient:
                 self.address, self.port, family=self.family
             )
 
-    async def __aexit__(self, exc_type, exc_val, exc_tb):
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> None:
         await self.close()
 
     def send(self, content: OscMessage | OscBundle) -> Awaitable[None]:
@@ -226,13 +256,6 @@ class AsyncTCPClient:
         self.writer.write(self._framing.encode(content.dgram))
         return self.writer.drain()
 
-    async def _read_with_timeout(self, timeout: float | None) -> bytes:
-        if self.reader is None:
-            raise RuntimeError("Client is not connected")
-        # Unlike wait_for(), this returns buffered data when timeout is 0.
-        async with asyncio.timeout(timeout):
-            return await self.reader.read(16384)
-
     async def receive(self, timeout: float | None = None) -> list[bytes]:
         """Receive one or more complete OSC datagrams asynchronously from the TCP stream.
 
@@ -240,31 +263,35 @@ class AsyncTCPClient:
         or an empty list on timeout or EOF.
 
         Args:
-            timeout: Timeout in seconds for read operations. Defaults to the
-                client timeout when ``None``.
+            timeout: Total timeout in seconds for the receive operation.
+                Defaults to the client timeout when ``None``.
 
         Returns:
             List of raw decoded OSC datagram bytes.
 
         Raises:
+            RuntimeError: If the client is not connected.
             slip.ProtocolError: If a malformed SLIP escape sequence is received.
                 The internal framing buffer is reset before re-raising so
                 subsequent calls are not stuck on corrupt bytes.
             ValueError: If buffered data exceeds the parser's ``max_buffer_size``.
                 The internal framing buffer is reset before re-raising.
         """
+        if self.reader is None:
+            raise RuntimeError("Client is not connected")
+
         messages: list[bytes] = []
         effective_timeout = timeout if timeout is not None else self._timeout
 
-        with suppress(TimeoutError, asyncio.TimeoutError):
-            while not messages and (
-                chunk := await self._read_with_timeout(effective_timeout)
-            ):
-                try:
-                    messages.extend(self._parser.feed(chunk))
-                except (slip.ProtocolError, ValueError):
-                    self._parser.reset()
-                    raise
+        with suppress(TimeoutError):
+            # Unlike wait_for(), asyncio.timeout() returns buffered data when timeout is 0.
+            async with asyncio.timeout(effective_timeout):
+                while not messages and (chunk := await self.reader.read(16384)):
+                    try:
+                        messages.extend(self._parser.feed(chunk))
+                    except (slip.ProtocolError, ValueError):
+                        self._parser.reset()
+                        raise
 
         return messages
 
@@ -309,11 +336,13 @@ class AsyncSimpleTCPClient(AsyncTCPClient):
             r = await self.receive(timeout)
 
 
-class AsyncDispatchTCPClient(AsyncTCPClient):
+class AsyncDispatchTCPClient(AsyncSimpleTCPClient):
     """OSC Client that includes a :class:`~pythonosc.dispatcher.Dispatcher` for handling responses and other messages from the server"""
 
-    def __init__(self, *args: Any, dispatcher: Dispatcher | None = None, **kwargs: Any):
-        self.dispatcher = dispatcher or Dispatcher()
+    def __init__(
+        self, *args: Any, dispatcher: Dispatcher | None = None, **kwargs: Any
+    ) -> None:
+        self.dispatcher = dispatcher if dispatcher is not None else Dispatcher()
         super().__init__(*args, **kwargs)
 
     async def handle_messages(self, timeout: float | None = None) -> None:
