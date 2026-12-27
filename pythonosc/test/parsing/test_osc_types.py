@@ -1,8 +1,9 @@
 """Unit tests for the osc_types module."""
 
+import copy
 import struct
 import unittest
-from datetime import datetime
+from datetime import UTC, datetime, timedelta, timezone
 from typing import Any, cast
 
 from pythonosc.parsing import ntp, osc_types
@@ -299,6 +300,100 @@ class TestDate(unittest.TestCase):
         dgram = b"\x00" * 1
         self.assertRaises(osc_types.ParseError, osc_types.get_timetag, dgram, 0)
 
+    def test_write_timetag_ntp_timestamp_roundtrip(self):
+        cases = [
+            (ntp.Timestamp(0, 0), b"\x00\x00\x00\x00\x00\x00\x00\x00"),
+            (ntp.Timestamp(0, 1), ntp.IMMEDIATELY),
+            (
+                ntp.Timestamp(0xDE9C91BF, 65536),
+                b"\xde\x9c\x91\xbf\x00\x01\x00\x00",
+            ),
+            (
+                ntp.Timestamp(0xFFFFFFFF, 0xFFFFFFFF),
+                b"\xff\xff\xff\xff\xff\xff\xff\xff",
+            ),
+        ]
+        for ts, expected_bytes in cases:
+            with self.subTest(ts=ts):
+                encoded = osc_types.write_timetag(ts)
+                self.assertEqual(expected_bytes, encoded)
+                parsed, next_idx = osc_types.get_timetag(encoded, 0)
+                self.assertEqual(8, next_idx)
+                self.assertEqual(encoded, osc_types.write_timetag(parsed))
+
+    def test_write_timetag_datetime_tuple_and_timezone(self):
+        naive = (datetime(2018, 5, 8, 21, 14, 39), 65536)
+        encoded = osc_types.write_timetag(naive)
+        self.assertEqual(b"\xde\x9c\x91\xbf\x00\x01\x00\x00", encoded)
+        self.assertEqual((naive, 8), osc_types.get_timetag(encoded, 0))
+
+        # Aware datetime in non-UTC offset converts to the same UTC instant.
+        offset_tz = timezone(timedelta(hours=2))
+        aware = (datetime(2018, 5, 8, 23, 14, 39, tzinfo=offset_tz), 65536)
+        self.assertEqual(encoded, osc_types.write_timetag(aware))
+
+    def test_write_timetag_datetime(self):
+        dt = datetime(1970, 1, 1, 0, 0, 0, 500_000)
+        encoded = osc_types.write_timetag(dt)
+        self.assertEqual(b"\x83\xaa\x7e\x80\x80\x00\x00\x00", encoded)
+        self.assertEqual(
+            ((datetime(1970, 1, 1, 0, 0, 0), 0x80000000), 8),
+            osc_types.get_timetag(encoded, 0),
+        )
+
+        aware_dt = datetime(
+            1970, 1, 1, 1, 0, 0, 500_000, tzinfo=timezone(timedelta(hours=1))
+        )
+        self.assertEqual(encoded, osc_types.write_timetag(aware_dt))
+        self.assertEqual(
+            b"\x00\x00\x00\x00\x00\x00\x00\x00",
+            osc_types.write_timetag(datetime(1900, 1, 1, 0, 0, 0, tzinfo=UTC)),
+        )
+
+    def test_write_timetag_unix_time_and_immediately(self):
+        self.assertEqual(
+            ntp.IMMEDIATELY, osc_types.write_timetag(osc_types.IMMEDIATELY)
+        )
+        unix_ts = 1569899476.167749
+        self.assertEqual(
+            osc_types.write_date(unix_ts), osc_types.write_timetag(unix_ts)
+        )
+
+    def test_write_timetag_rejects_invalid_values(self):
+        cases = [
+            True,
+            False,
+            None,
+            "not a timetag",
+            b"\x00" * 8,
+            [0, 0],
+            (),
+            (datetime(2020, 1, 1),),
+            (1, 2),
+            (datetime(2020, 1, 1), -1),
+            (datetime(2020, 1, 1), 1 << 32),
+            (datetime(2020, 1, 1), True),
+            (datetime(2020, 1, 1, 0, 0, 0, 1), 0),
+            (datetime(1899, 12, 31, 23, 59, 59), 0),
+            (datetime(2036, 2, 7, 6, 28, 16), 0),
+            datetime(1899, 12, 31, 23, 59, 59),
+            datetime(2036, 2, 7, 6, 28, 16),
+            ntp.Timestamp(-1, 0),
+            ntp.Timestamp(0, -1),
+            ntp.Timestamp(1 << 32, 0),
+            ntp.Timestamp(0, 1 << 32),
+            ntp.Timestamp(True, 0),
+            ntp.Timestamp(0, False),
+            float("nan"),
+            float("inf"),
+            float("-inf"),
+            -1e20,
+            1e20,
+        ]
+        for case in cases:
+            with self.subTest(case=case):
+                self.assertRaises(osc_types.BuildError, osc_types.write_timetag, case)
+
 
 class TestFloat(unittest.TestCase):
     def test_get_float(self):
@@ -574,6 +669,35 @@ class TestBuildMethods(unittest.TestCase):
         self.assertRaises(osc_types.BuildError, osc_types.write_blob, "not bytes")
         self.assertRaises(osc_types.BuildError, osc_types.write_blob, None)
 
+    def test_char(self):
+        self.assertEqual(b"\x00\x00\x00\x00", osc_types.write_char("\x00"))
+        self.assertEqual(b"\x00\x00\x00A", osc_types.write_char("A"))
+        self.assertEqual(b"\x00\x00\x00\x7f", osc_types.write_char("\x7f"))
+        for code in range(128):
+            ch = chr(code)
+            encoded = osc_types.write_char(ch)
+            self.assertEqual((ch, 4), osc_types.get_char(encoded, 0))
+
+    def test_char_raises(self):
+        cases = ["", "ab", "\x80", "é", "🎵", 65, b"a", None, True]
+        for case in cases:
+            with self.subTest(case=case):
+                self.assertRaises(osc_types.BuildError, osc_types.write_char, case)
+
+
+class TestInfinitum(unittest.TestCase):
+    def test_sentinel_identity_and_representation(self):
+        self.assertIs(osc_types.INFINITUM, osc_types.IMPULSE)
+        self.assertEqual("INFINITUM", repr(osc_types.INFINITUM))
+        self.assertEqual("INFINITUM", str(osc_types.INFINITUM))
+        self.assertIs(osc_types.INFINITUM, copy.copy(osc_types.INFINITUM))
+        self.assertIs(osc_types.INFINITUM, copy.deepcopy(osc_types.INFINITUM))
+        self.assertEqual(osc_types.INFINITUM, osc_types.IMPULSE)
+        self.assertNotEqual(osc_types.INFINITUM, None)
+        self.assertNotEqual(osc_types.INFINITUM, True)
+        self.assertNotEqual(osc_types.INFINITUM, "INFINITUM")
+        self.assertNotEqual(osc_types.INFINITUM, float("inf"))
+
 
 class TestNegativeStartIndex(unittest.TestCase):
     def test_all_getters_reject_negative_start_index_including_wraparound(self):
@@ -587,6 +711,7 @@ class TestNegativeStartIndex(unittest.TestCase):
         getters = [
             (osc_types.get_string, str_buf),
             (osc_types.get_int, buf),
+            (osc_types.get_char, buf),
             (osc_types.get_int64, buf),
             (osc_types.get_uint64, buf),
             (osc_types.get_float, buf),

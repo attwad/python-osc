@@ -23,16 +23,24 @@ messages:
 | `h` | `ARG_TYPE_INT64` | `int` | 64-bit signed big-endian integer (inferred outside 32-bit range) |
 | `f` | `ARG_TYPE_FLOAT` | `float` | 32-bit IEEE 754 float (inferred for Python `float`) |
 | `d` | `ARG_TYPE_DOUBLE` | `float` | 64-bit IEEE 754 double (use explicit `ARG_TYPE_DOUBLE`) |
-| `s` / `S` | `ARG_TYPE_STRING` | `str` | UTF-8 null-terminated, 4-byte padded string (`S` parsed as string) |
+| `s` | `ARG_TYPE_STRING` | `str` | UTF-8 null-terminated, 4-byte padded string |
+| `S` | `ARG_TYPE_SYMBOL` | `str` | Alternate string / symbol (use explicit `ARG_TYPE_SYMBOL`, parsed as `str`) |
+| `c` | `ARG_TYPE_CHAR` | `str` | 32-bit ASCII character (use explicit `ARG_TYPE_CHAR`, parsed as a 1-character `str`) |
 | `b` | `ARG_TYPE_BLOB` | `bytes`, `bytearray`, `memoryview` | Arbitrary binary data (parsed as `bytes`) |
 | `r` | `ARG_TYPE_RGBA` | `int` | 32-bit RGBA color (use explicit `ARG_TYPE_RGBA`) |
 | `m` | `ARG_TYPE_MIDI` | `tuple[int, int, int, int]` | 4-byte MIDI packet `(port_id, status, data1, data2)` |
+| `t` | `ARG_TYPE_TIMETAG` | `ntp.Timestamp`, `datetime`, `tuple[datetime, int]`, `int \| float` | 64-bit OSC NTP timetag (inferred for `ntp.Timestamp`, `datetime`, or `(datetime, int)`; use explicit `ARG_TYPE_TIMETAG` for Unix timestamps / `IMMEDIATELY`; parsed as `(utc_datetime, fraction)`) |
 | `T` | `ARG_TYPE_TRUE` | `bool` (`True`) | Boolean True (no payload bytes) |
 | `F` | `ARG_TYPE_FALSE` | `bool` (`False`) | Boolean False (no payload bytes) |
 | `N` | `ARG_TYPE_NIL` | `None` | Nil value (no payload bytes) |
+| `I` | `ARG_TYPE_INFINITUM` / `ARG_TYPE_IMPULSE` | `INFINITUM` (`IMPULSE`) | Infinitum / Impulse sentinel (no payload bytes; inferred for `INFINITUM`) |
 | `[` / `]` | `ARG_TYPE_ARRAY_START` / `ARG_TYPE_ARRAY_STOP` | `list` | Nested OSC arrays |
-| `c` | *(parse only)* | `str` | 32-bit ASCII character (parsed as a 1-character string) |
-| `t` | *(parse only)* | `tuple[datetime, int]` | 64-bit OSC timetag `(utc_datetime, fraction)` |
+
+Per the OSC 1.0/1.1 specification, message addresses must start with `/`
+({class}`~pythonosc.osc_message_builder.BuildError` when building,
+{class}`~pythonosc.osc_message.ParseError` when parsing), and messages
+containing unrecognized type tags are rejected with
+{class}`~pythonosc.osc_message.ParseError`.
 
 ## Building Messages
 

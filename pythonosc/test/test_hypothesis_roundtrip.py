@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import math
+from datetime import datetime, timedelta
 from typing import Any
 
 from hypothesis import given, settings
@@ -16,7 +17,7 @@ from pythonosc import (
     osc_message_builder,
     osc_packet,
 )
-from pythonosc.parsing import framing, slip
+from pythonosc.parsing import framing, ntp, slip
 
 HYPOTHESIS_SETTINGS = settings(max_examples=100, deadline=None)
 
@@ -34,6 +35,13 @@ _INT64 = st.one_of(
 _FLOAT32 = st.floats(width=32, allow_nan=True, allow_infinity=True)
 _BYTE = st.integers(min_value=0, max_value=255)
 _MIDI = st.tuples(_BYTE, _BYTE, _BYTE, _BYTE)
+_UINT32 = st.integers(min_value=0, max_value=(1 << 32) - 1)
+_NTP_EPOCH = datetime(1900, 1, 1, 0, 0, 0)
+_TIMETAG_TUPLE = st.tuples(
+    _UINT32.map(lambda s: _NTP_EPOCH + timedelta(seconds=s)),
+    _UINT32,
+)
+_ASCII_CHAR = st.integers(min_value=0, max_value=127).map(chr)
 
 _LEAF_ARG: st.SearchStrategy[Any] = st.one_of(
     _INT32,
@@ -43,7 +51,9 @@ _LEAF_ARG: st.SearchStrategy[Any] = st.one_of(
     st.binary(max_size=32),
     st.booleans(),
     st.none(),
+    st.just(osc_message_builder.INFINITUM),
     _MIDI,
+    _TIMETAG_TUPLE,
 )
 _OSC_ARG: st.SearchStrategy[Any] = st.recursive(
     _LEAF_ARG,
@@ -141,6 +151,43 @@ def test_message_roundtrip_via_osc_packet(address: str, args: list[Any]) -> None
     parsed = packet.messages[0].message
     assert parsed.address == address
     _assert_osc_equal(parsed.params, args)
+
+
+@HYPOTHESIS_SETTINGS
+@given(
+    address=_OSC_ADDRESS,
+    ch=_ASCII_CHAR,
+    symbol=_OSC_TEXT,
+    tt_sec=_UINT32,
+    tt_frac=_UINT32,
+    dbl=st.floats(allow_nan=True, allow_infinity=True),
+    rgba=_UINT32,
+)
+def test_message_explicit_osc_types_roundtrip(
+    address: str,
+    ch: str,
+    symbol: str,
+    tt_sec: int,
+    tt_frac: int,
+    dbl: float,
+    rgba: int,
+) -> None:
+    builder = osc_message_builder.OscMessageBuilder(address=address)
+    builder.add_arg(ch, builder.ARG_TYPE_CHAR)
+    builder.add_arg(symbol, builder.ARG_TYPE_SYMBOL)
+    builder.add_arg(ntp.Timestamp(tt_sec, tt_frac), builder.ARG_TYPE_TIMETAG)
+    builder.add_arg(dbl, builder.ARG_TYPE_DOUBLE)
+    builder.add_arg(rgba, builder.ARG_TYPE_RGBA)
+    builder.add_arg(osc_message_builder.INFINITUM, builder.ARG_TYPE_INFINITUM)
+
+    msg = builder.build()
+    parsed = osc_message.OscMessage(msg.dgram)
+    assert parsed.address == address
+    expected_tt = (_NTP_EPOCH + timedelta(seconds=tt_sec), tt_frac)
+    _assert_osc_equal(
+        parsed.params,
+        [ch, symbol, expected_tt, dbl, rgba, osc_message.INFINITUM],
+    )
 
 
 @HYPOTHESIS_SETTINGS

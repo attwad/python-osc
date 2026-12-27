@@ -1,13 +1,19 @@
 """Build OSC messages for client applications."""
 
 from collections.abc import Iterable
+from datetime import datetime
 from typing import Any
 
 from pythonosc import osc_message
-from pythonosc.parsing import osc_types
+from pythonosc.parsing import ntp, osc_types
+
+#: Sentinel representing an OSC 1.0/1.1 Infinitum / Impulse (``I``) argument.
+INFINITUM = osc_types.INFINITUM
+#: Alias for :data:`INFINITUM` (OSC 1.1 refers to the ``I`` tag as Impulse).
+IMPULSE = osc_types.IMPULSE
 
 # Represents a single OSC argument value.
-# Can be a primitive type, a MIDI packet, or a list/tuple for nested OSC arrays.
+# Can be a primitive type, a timetag, Infinitum, a MIDI packet, or a list/tuple for nested OSC arrays.
 ArgValue = (
     str
     | bytes
@@ -16,7 +22,10 @@ ArgValue = (
     | bool
     | int
     | float
+    | datetime
+    | ntp.Timestamp
     | osc_types.MidiPacket
+    | osc_types.InfinitumType
     | list[Any]
     | tuple[Any, ...]
     | None
@@ -35,12 +44,17 @@ class OscMessageBuilder:
     ARG_TYPE_INT = "i"
     ARG_TYPE_INT64 = "h"
     ARG_TYPE_STRING = "s"
+    ARG_TYPE_SYMBOL = "S"
+    ARG_TYPE_CHAR = "c"
     ARG_TYPE_BLOB = "b"
     ARG_TYPE_RGBA = "r"
     ARG_TYPE_MIDI = "m"
+    ARG_TYPE_TIMETAG = "t"
     ARG_TYPE_TRUE = "T"
     ARG_TYPE_FALSE = "F"
     ARG_TYPE_NIL = "N"
+    ARG_TYPE_INFINITUM = "I"
+    ARG_TYPE_IMPULSE = "I"
 
     ARG_TYPE_ARRAY_START = "["
     ARG_TYPE_ARRAY_STOP = "]"
@@ -52,11 +66,15 @@ class OscMessageBuilder:
         ARG_TYPE_INT64,
         ARG_TYPE_BLOB,
         ARG_TYPE_STRING,
+        ARG_TYPE_SYMBOL,
+        ARG_TYPE_CHAR,
         ARG_TYPE_RGBA,
         ARG_TYPE_MIDI,
+        ARG_TYPE_TIMETAG,
         ARG_TYPE_TRUE,
         ARG_TYPE_FALSE,
         ARG_TYPE_NIL,
+        ARG_TYPE_INFINITUM,
     )
 
     def __init__(self, address: str | None = None) -> None:
@@ -157,6 +175,12 @@ class OscMessageBuilder:
                 arg_type = self.ARG_TYPE_INT64
         elif isinstance(arg_value, float):
             arg_type = self.ARG_TYPE_FLOAT
+        elif arg_value is INFINITUM:
+            arg_type = self.ARG_TYPE_INFINITUM
+        elif isinstance(arg_value, (ntp.Timestamp, datetime)) or _is_timetag_tuple(
+            arg_value
+        ):
+            arg_type = self.ARG_TYPE_TIMETAG
         elif isinstance(arg_value, tuple) and len(arg_value) == 4:
             arg_type = self.ARG_TYPE_MIDI
         elif isinstance(arg_value, list):
@@ -171,14 +195,18 @@ class OscMessageBuilder:
         """Builds an OscMessage from the current state of this builder.
 
         Raises:
-            BuildError: If the message could not be built or if the address
-                was empty.
+            BuildError: If the message could not be built, or if the address
+                is empty or does not start with ``/``.
 
         Returns:
             An :class:`~pythonosc.osc_message.OscMessage` instance.
         """
         if not self._address:
             raise BuildError("OSC addresses cannot be empty")
+        if not isinstance(self._address, str) or not self._address.startswith("/"):
+            raise BuildError(
+                f"OSC addresses must start with '/', got: {self._address!r}"
+            )
         dgram = b""
         try:
             # Write the address.
@@ -191,8 +219,10 @@ class OscMessageBuilder:
             arg_types = "".join([arg[0] for arg in self._args])
             dgram += osc_types.write_string(f",{arg_types}")
             for arg_type, value in self._args:
-                if arg_type == self.ARG_TYPE_STRING:
+                if arg_type in (self.ARG_TYPE_STRING, self.ARG_TYPE_SYMBOL):
                     dgram += osc_types.write_string(value)  # type: ignore[arg-type]
+                elif arg_type == self.ARG_TYPE_CHAR:
+                    dgram += osc_types.write_char(value)  # type: ignore[arg-type]
                 elif arg_type == self.ARG_TYPE_INT:
                     dgram += osc_types.write_int(value)  # type: ignore[arg-type]
                 elif arg_type == self.ARG_TYPE_INT64:
@@ -207,12 +237,15 @@ class OscMessageBuilder:
                     dgram += osc_types.write_rgba(value)  # type: ignore[arg-type]
                 elif arg_type == self.ARG_TYPE_MIDI:
                     dgram += osc_types.write_midi(value)  # type: ignore[arg-type]
+                elif arg_type == self.ARG_TYPE_TIMETAG:
+                    dgram += osc_types.write_timetag(value)  # type: ignore[arg-type]
                 elif arg_type in (
                     self.ARG_TYPE_TRUE,
                     self.ARG_TYPE_FALSE,
                     self.ARG_TYPE_ARRAY_START,
                     self.ARG_TYPE_ARRAY_STOP,
                     self.ARG_TYPE_NIL,
+                    self.ARG_TYPE_INFINITUM,
                 ):
                     continue
                 else:
@@ -235,6 +268,18 @@ def _is_midi_packet(value: Any) -> bool:
     )
 
 
+def _is_timetag_tuple(value: Any) -> bool:
+    """Return True if value is a ``(datetime, fraction)`` OSC timetag tuple."""
+    return (
+        isinstance(value, tuple)
+        and len(value) == 2
+        and isinstance(value[0], datetime)
+        and isinstance(value[1], int)
+        and not isinstance(value[1], bool)
+        and 0 <= value[1] <= 0xFFFFFFFF
+    )
+
+
 def build_msg(
     address: str, value: ArgValue | Iterable[ArgValue] = ()
 ) -> osc_message.OscMessage:
@@ -245,13 +290,16 @@ def build_msg(
     A 4-tuple of byte integers ``(port_id, status, data1, data2)`` (each in
     ``0..255``) is treated as a single OSC MIDI (``m``) argument; pass a list
     (e.g. ``[1, 2, 3, 4]``) to send four separate integer arguments instead.
+    An :class:`~pythonosc.parsing.ntp.Timestamp` or ``(datetime, fraction)``
+    tuple is treated as a single OSC timetag (``t``) argument.
     """
     builder = OscMessageBuilder(address=address)
     values: Iterable[Any]
     if (
         not isinstance(value, Iterable)
-        or isinstance(value, (str, bytes, bytearray, memoryview))
+        or isinstance(value, (str, bytes, bytearray, memoryview, ntp.Timestamp))
         or _is_midi_packet(value)
+        or _is_timetag_tuple(value)
     ):
         values = [value]
     else:

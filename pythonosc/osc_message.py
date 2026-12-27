@@ -1,10 +1,14 @@
 """Representation of an OSC message in a pythonesque way."""
 
-import logging
 from collections.abc import Iterator
 from typing import Any
 
 from pythonosc.parsing import osc_types
+
+#: Sentinel representing an OSC 1.0/1.1 Infinitum / Impulse (``I``) argument.
+INFINITUM = osc_types.INFINITUM
+#: Alias for :data:`INFINITUM` (OSC 1.1 refers to the ``I`` tag as Impulse).
+IMPULSE = osc_types.IMPULSE
 
 
 class ParseError(Exception):
@@ -29,6 +33,10 @@ class OscMessage:
     def _parse_datagram(self) -> None:
         try:
             self._address_regexp, index = osc_types.get_string(self._dgram, 0)
+            if not self._address_regexp.startswith("/"):
+                raise ParseError(
+                    f"OSC Address Pattern must start with '/', got: {self._address_regexp!r}"
+                )
             if not self._dgram[index:]:
                 # No params is legit, just return now.
                 return
@@ -73,6 +81,8 @@ class OscMessage:
                     val = False
                 elif param == "N":  # Nil.
                     val = None
+                elif param == "I":  # Infinitum / Impulse.
+                    val = osc_types.INFINITUM
                 elif param == "[":  # Array start.
                     array: list[Any] = []
                     param_stack[-1].append(array)
@@ -83,10 +93,8 @@ class OscMessage:
                             f"Unexpected closing bracket in type tag: {type_tag}"
                         )
                     param_stack.pop()
-                # TODO: Support more exotic types as described in the specification.
                 else:
-                    logging.warning(f"Unhandled parameter type: {param}")
-                    continue
+                    raise ParseError(f"Unrecognized OSC type tag: {param!r}")
                 if param not in "[]":
                     param_stack[-1].append(val)
             if len(param_stack) != 1:

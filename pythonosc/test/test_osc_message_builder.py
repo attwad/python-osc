@@ -1,6 +1,8 @@
 import unittest
+from datetime import datetime
 
-from pythonosc import osc_message_builder
+from pythonosc import osc_message, osc_message_builder
+from pythonosc.parsing import ntp, osc_types
 
 
 class TestOscMessageBuilder(unittest.TestCase):
@@ -14,6 +16,18 @@ class TestOscMessageBuilder(unittest.TestCase):
     def test_no_address_raises(self):
         builder = osc_message_builder.OscMessageBuilder("")
         self.assertRaises(osc_message_builder.BuildError, builder.build)
+
+    def test_address_without_leading_slash_raises(self):
+        for bad_address in (None, "", "no_slash", "a/b", " /leading_space"):
+            with self.subTest(address=bad_address):
+                builder = osc_message_builder.OscMessageBuilder(bad_address)
+                self.assertRaises(osc_message_builder.BuildError, builder.build)
+        self.assertRaises(
+            osc_message_builder.BuildError,
+            osc_message_builder.build_msg,
+            "no_slash",
+            1,
+        )
 
     def test_wrong_param_raise(self):
         builder = osc_message_builder.OscMessageBuilder("")
@@ -34,6 +48,7 @@ class TestOscMessageBuilder(unittest.TestCase):
         builder.add_arg(b"\x01\x02\x03")
         builder.add_arg([1, ["abc"]])
         builder.add_arg(None)
+        builder.add_arg(osc_message_builder.INFINITUM)
         # The same args but with explicit types.
         builder.add_arg(4.0, builder.ARG_TYPE_FLOAT)
         builder.add_arg(2, builder.ARG_TYPE_INT)
@@ -44,10 +59,14 @@ class TestOscMessageBuilder(unittest.TestCase):
         builder.add_arg(b"\x01\x02\x03", builder.ARG_TYPE_BLOB)
         builder.add_arg([1, ["abc"]], [builder.ARG_TYPE_INT, [builder.ARG_TYPE_STRING]])
         builder.add_arg(None, builder.ARG_TYPE_NIL)
+        builder.add_arg(osc_message_builder.INFINITUM, builder.ARG_TYPE_INFINITUM)
         builder.add_arg(4278255360, builder.ARG_TYPE_RGBA)
         builder.add_arg((1, 145, 36, 125), builder.ARG_TYPE_MIDI)
         builder.add_arg(1e-9, builder.ARG_TYPE_DOUBLE)
-        self.assertEqual(len("fihsTFb[i[s]]N") * 2 + 3, len(builder.args))
+        builder.add_arg("sym", builder.ARG_TYPE_SYMBOL)
+        builder.add_arg("x", builder.ARG_TYPE_CHAR)
+        builder.add_arg(ntp.Timestamp(0xDE9C91BF, 65536), builder.ARG_TYPE_TIMETAG)
+        self.assertEqual(len("fihsTFb[i[s]]NI") * 2 + 6, len(builder.args))
         self.assertEqual("/SYNC", builder.address)
         builder.address = "/SEEK"
         msg = builder.build()
@@ -63,9 +82,17 @@ class TestOscMessageBuilder(unittest.TestCase):
                 b"\x01\x02\x03",
                 [1, ["abc"]],
                 None,
+                osc_message_builder.INFINITUM,
             ]
             * 2
-            + [4278255360, (1, 145, 36, 125), 1e-9],
+            + [
+                4278255360,
+                (1, 145, 36, 125),
+                1e-9,
+                "sym",
+                "x",
+                (datetime(2018, 5, 8, 21, 14, 39), 65536),
+            ],
             msg.params,
         )
 
@@ -216,6 +243,104 @@ class TestOscMessageBuilder(unittest.TestCase):
         builder.add_arg(b"", builder.ARG_TYPE_BLOB)
         msg = builder.build()
         self.assertEqual([b"", b""], msg.params)
+
+    def test_infinitum_and_impulse_building(self):
+        self.assertIs(osc_message_builder.INFINITUM, osc_message_builder.IMPULSE)
+        self.assertIs(osc_message_builder.INFINITUM, osc_message.INFINITUM)
+        self.assertEqual(
+            osc_message_builder.OscMessageBuilder.ARG_TYPE_INFINITUM,
+            osc_message_builder.OscMessageBuilder.ARG_TYPE_IMPULSE,
+        )
+
+        msg = osc_message_builder.build_msg("/bang", osc_message_builder.INFINITUM)
+        self.assertEqual(b"/bang\x00\x00\x00,I\x00\x00", msg.dgram)
+        self.assertEqual([osc_message_builder.INFINITUM], msg.params)
+
+        builder = osc_message_builder.OscMessageBuilder("/bang")
+        builder.add_arg(osc_message_builder.IMPULSE)
+        builder.add_arg(None, builder.ARG_TYPE_IMPULSE)
+        builder.add_arg([osc_message_builder.INFINITUM])
+        built = builder.build()
+        self.assertEqual(b"/bang\x00\x00\x00,II[I]\x00\x00", built.dgram)
+        self.assertEqual(
+            [
+                osc_message_builder.INFINITUM,
+                osc_message_builder.INFINITUM,
+                [osc_message_builder.INFINITUM],
+            ],
+            built.params,
+        )
+
+    def test_char_building_and_validation(self):
+        builder = osc_message_builder.OscMessageBuilder("/c")
+        builder.add_arg("x", builder.ARG_TYPE_CHAR)
+        msg = builder.build()
+        self.assertEqual(b"/c\x00\x00,c\x00\x00\x00\x00\x00x", msg.dgram)
+        self.assertEqual(["x"], msg.params)
+
+        # Single-character strings still infer 's', not 'c'.
+        inferred = osc_message_builder.build_msg("/c", "x")
+        self.assertEqual(b"/c\x00\x00,s\x00\x00x\x00\x00\x00", inferred.dgram)
+
+        for bad_char in ("", "ab", "é", 65):
+            with self.subTest(bad_char=bad_char):
+                bad_builder = osc_message_builder.OscMessageBuilder("/c")
+                bad_builder.add_arg(bad_char, bad_builder.ARG_TYPE_CHAR)
+                with self.assertRaises(osc_message_builder.BuildError) as ctx:
+                    bad_builder.build()
+                self.assertIsInstance(ctx.exception.__cause__, osc_types.BuildError)
+
+    def test_symbol_building_and_validation(self):
+        builder = osc_message_builder.OscMessageBuilder("/s")
+        builder.add_arg("sym", builder.ARG_TYPE_SYMBOL)
+        msg = builder.build()
+        self.assertEqual(b"/s\x00\x00,S\x00\x00sym\x00", msg.dgram)
+        self.assertEqual(["sym"], msg.params)
+
+        bad_builder = osc_message_builder.OscMessageBuilder("/s")
+        bad_builder.add_arg(123, bad_builder.ARG_TYPE_SYMBOL)
+        with self.assertRaises(osc_message_builder.BuildError) as ctx:
+            bad_builder.build()
+        self.assertIsInstance(ctx.exception.__cause__, osc_types.BuildError)
+
+    def test_timetag_building_and_roundtrip(self):
+        expected_dt = (datetime(2018, 5, 8, 21, 14, 39), 65536)
+        ts = ntp.Timestamp(0xDE9C91BF, 65536)
+
+        # Explicit ARG_TYPE_TIMETAG with ntp.Timestamp, (datetime, int), datetime, IMMEDIATELY, float.
+        builder = osc_message_builder.OscMessageBuilder("/t")
+        builder.add_arg(ts, builder.ARG_TYPE_TIMETAG)
+        builder.add_arg(expected_dt, builder.ARG_TYPE_TIMETAG)
+        builder.add_arg(datetime(1970, 1, 1, 0, 0, 0), builder.ARG_TYPE_TIMETAG)
+        builder.add_arg(osc_types.IMMEDIATELY, builder.ARG_TYPE_TIMETAG)
+        builder.add_arg(1569899476.167749, builder.ARG_TYPE_TIMETAG)
+        msg = builder.build()
+        self.assertEqual(
+            [
+                expected_dt,
+                expected_dt,
+                (datetime(1970, 1, 1, 0, 0, 0), 0),
+                (datetime(1900, 1, 1, 0, 0, 0), 1),
+                osc_types.get_timetag(osc_types.write_date(1569899476.167749), 0)[0],
+            ],
+            msg.params,
+        )
+
+        # Inferred timetag via OscMessageBuilder and build_msg round-trips bit-identically.
+        from_ts = osc_message_builder.build_msg("/t", ts)
+        self.assertEqual([expected_dt], from_ts.params)
+        roundtripped = osc_message_builder.build_msg("/t", from_ts.params[0])
+        self.assertEqual(from_ts.dgram, roundtripped.dgram)
+        from_dt = osc_message_builder.build_msg("/t", datetime(2024, 1, 1, 0, 0, 0))
+        self.assertEqual([(datetime(2024, 1, 1, 0, 0, 0), 0)], from_dt.params)
+
+        for bad_tt in ("not-a-timetag", True, ntp.Timestamp(-1, 0)):
+            with self.subTest(bad_tt=bad_tt):
+                bad_builder = osc_message_builder.OscMessageBuilder("/t")
+                bad_builder.add_arg(bad_tt, bad_builder.ARG_TYPE_TIMETAG)
+                with self.assertRaises(osc_message_builder.BuildError) as ctx:
+                    bad_builder.build()
+                self.assertIsInstance(ctx.exception.__cause__, osc_types.BuildError)
 
 
 if __name__ == "__main__":
