@@ -30,6 +30,7 @@ dependencies = []
 
 [project.urls]
 Repository = "https://github.com/attwad/python-osc"
+Changelog = "https://github.com/attwad/python-osc/releases"
 
 [dependency-groups]
 dev = [

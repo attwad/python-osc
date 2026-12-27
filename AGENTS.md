@@ -66,5 +66,5 @@ Cross-cutting test modules: `pythonosc/test/test_empty_string_messages.py`, `pyt
 ## PR Conventions
 
 - Keep each PR focused on a single issue or coherent change.
-- **Do NOT edit `CHANGELOG.md` in PRs**: release notes are assembled at release time via `.github/release.yml` to avoid merge conflicts.
+- **Release notes**: release notes are generated via GitHub Releases (`.github/release.yml`); do not add a checked-in `CHANGELOG.md`.
 - Ensure formatting, linting, type-checking, and the full test suite pass before requesting review.
