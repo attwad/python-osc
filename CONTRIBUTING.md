@@ -9,6 +9,7 @@ Before sending a PR, please check the [python test workflow](.github/workflows/p
 - Type-check with mypy: `uv run mypy pythonosc examples`
 - Run tests with pytest: `uv run pytest --cov=pythonosc --cov-report=term-missing`
 - Optionally install [pre-commit](https://pre-commit.com/) hooks to run ruff and mypy automatically before each commit: `uv run pre-commit install`
-- Do **not** edit `CHANGELOG.md` in PRs — release notes are assembled at release time to avoid merge conflicts
+
+Release notes are generated via [GitHub Releases](https://github.com/attwad/python-osc/releases) using [`.github/release.yml`](.github/release.yml) rather than a checked-in `CHANGELOG.md`.
 
 Please only send the PR once all of the above are green, thanks!
