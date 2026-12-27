@@ -64,13 +64,13 @@ class OscPacket:
     """
 
     def __init__(self, dgram: bytes) -> None:
-        """Initialize an OdpPacket with the given UDP datagram.
+        """Initialize an OscPacket with the given datagram.
 
         Args:
-          - dgram: the raw UDP datagram holding the OSC packet.
+            dgram: The raw datagram holding the OSC packet.
 
         Raises:
-          - ParseError if the datagram could not be parsed.
+            ParseError: If the datagram could not be parsed.
         """
         now = time.time()
         try:

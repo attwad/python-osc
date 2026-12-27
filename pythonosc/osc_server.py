@@ -78,9 +78,9 @@ class OSCUDPServer(socketserver.UDPServer):
         Args:
             server_address: IP and port of server
             dispatcher: Dispatcher this server will use
-            (optional) bind_and_activate: default=True defines if the server has to start on call of constructor
-            (optional) timeout: Default timeout in seconds for socket operations
-            (optional) family: socket.AF_INET or socket.AF_INET6. If None, it will be inferred from server_address.
+            bind_and_activate: Defines if the server has to start on call of constructor (default: ``True``)
+            timeout: Default timeout in seconds for socket operations
+            family: ``socket.AF_INET`` or ``socket.AF_INET6``. If ``None``, inferred from ``server_address``.
         """
         if family is not None:
             self.address_family = family

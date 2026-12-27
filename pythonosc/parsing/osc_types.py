@@ -6,6 +6,7 @@ from typing import cast
 
 from pythonosc.parsing import ntp
 
+#: Type alias for a 4-byte OSC MIDI packet ``(port_id, status, data1, data2)``.
 MidiPacket = tuple[int, int, int, int]
 
 
@@ -17,7 +18,7 @@ class BuildError(Exception):
     """Base exception for when a datagram building error occurs."""
 
 
-# Constant for special ntp datagram sequences that represent an immediate time.
+#: Constant for special NTP datagram sequences that represent an immediate time.
 IMMEDIATELY = 0
 
 # Datagram length in bytes for types that have a fixed size.
@@ -37,7 +38,7 @@ def write_string(val: str) -> bytes:
     """Returns the OSC string equivalent of the given python string.
 
     Raises:
-      - BuildError if the string could not be encoded.
+        BuildError: If the string could not be encoded.
     """
     try:
         dgram = val.encode("utf-8")  # Default, but better be explicit.
@@ -64,7 +65,7 @@ def get_string(dgram: bytes, start_index: int) -> tuple[str, int]:
       A tuple containing the string and the new end index.
 
     Raises:
-      ParseError if the datagram could not be parsed.
+        ParseError: If the datagram could not be parsed.
     """
     if start_index < 0:
         raise ParseError("start_index < 0")
@@ -94,10 +95,10 @@ def get_string(dgram: bytes, start_index: int) -> tuple[str, int]:
 
 
 def write_int(val: int) -> bytes:
-    """Returns the datagram for the given integer parameter value
+    """Returns the datagram for the given integer parameter value.
 
     Raises:
-      - BuildError if the int could not be converted.
+        BuildError: If the int could not be converted.
     """
     try:
         return struct.pack(">i", val)
@@ -116,7 +117,7 @@ def get_int(dgram: bytes, start_index: int) -> tuple[int, int]:
       A tuple containing the integer and the new end index.
 
     Raises:
-      ParseError if the datagram could not be parsed.
+        ParseError: If the datagram could not be parsed.
     """
     try:
         if start_index < 0:
@@ -145,17 +146,17 @@ def get_char(dgram: bytes, start_index: int) -> tuple[str, int]:
       end index.
 
     Raises:
-      ParseError if the datagram could not be parsed.
+        ParseError: If the datagram could not be parsed.
     """
     val, index = get_int(dgram, start_index)
     return chr(val & 0xFF), index
 
 
 def write_int64(val: int) -> bytes:
-    """Returns the datagram for the given 64-bit big-endian signed parameter value
+    """Returns the datagram for the given 64-bit big-endian signed parameter value.
 
     Raises:
-      - BuildError if the int64 could not be converted.
+        BuildError: If the int64 could not be converted.
     """
     try:
         return struct.pack(">q", val)
@@ -174,7 +175,7 @@ def get_int64(dgram: bytes, start_index: int) -> tuple[int, int]:
       A tuple containing the 64-bit integer and the new end index.
 
     Raises:
-      ParseError if the datagram could not be parsed.
+        ParseError: If the datagram could not be parsed.
     """
     try:
         if start_index < 0:
@@ -200,7 +201,7 @@ def get_uint64(dgram: bytes, start_index: int) -> tuple[int, int]:
       A tuple containing the integer and the new end index.
 
     Raises:
-      ParseError if the datagram could not be parsed.
+        ParseError: If the datagram could not be parsed.
     """
     try:
         if start_index < 0:
@@ -229,7 +230,7 @@ def get_timetag(dgram: bytes, start_index: int) -> tuple[tuple[datetime, int], i
       fraction of the current second and the new end index.
 
     Raises:
-      ParseError if the datagram could not be parsed.
+        ParseError: If the datagram could not be parsed.
     """
     try:
         if start_index < 0:
@@ -250,10 +251,10 @@ def get_timetag(dgram: bytes, start_index: int) -> tuple[tuple[datetime, int], i
 
 
 def write_float(val: float) -> bytes:
-    """Returns the datagram for the given float parameter value
+    """Returns the datagram for the given float parameter value.
 
     Raises:
-      - BuildError if the float could not be converted.
+        BuildError: If the float could not be converted.
     """
     try:
         return struct.pack(">f", val)
@@ -272,7 +273,7 @@ def get_float(dgram: bytes, start_index: int) -> tuple[float, int]:
       A tuple containing the float and the new end index.
 
     Raises:
-      ParseError if the datagram could not be parsed.
+        ParseError: If the datagram could not be parsed.
     """
     try:
         if start_index < 0:
@@ -291,10 +292,10 @@ def get_float(dgram: bytes, start_index: int) -> tuple[float, int]:
 
 
 def write_double(val: float) -> bytes:
-    """Returns the datagram for the given double parameter value
+    """Returns the datagram for the given double parameter value.
 
     Raises:
-      - BuildError if the double could not be converted.
+        BuildError: If the double could not be converted.
     """
     try:
         return struct.pack(">d", val)
@@ -313,7 +314,7 @@ def get_double(dgram: bytes, start_index: int) -> tuple[float, int]:
       A tuple containing the double and the new end index.
 
     Raises:
-      ParseError if the datagram could not be parsed.
+        ParseError: If the datagram could not be parsed.
     """
     try:
         if start_index < 0:
@@ -346,7 +347,7 @@ def get_blob(dgram: bytes, start_index: int) -> tuple[bytes, int]:
       A tuple containing the blob and the new end index.
 
     Raises:
-      ParseError if the datagram could not be parsed.
+        ParseError: If the datagram could not be parsed.
     """
     if start_index < 0:
         raise ParseError("start_index < 0")
@@ -365,7 +366,7 @@ def write_blob(val: bytes | bytearray | memoryview) -> bytes:
     """Returns the datagram for the given blob parameter value.
 
     Raises:
-      - BuildError if the value is not bytes-like or if its size didn't fit an OSC int.
+        BuildError: If the value is not bytes-like or if its size did not fit an OSC int.
     """
     if isinstance(val, memoryview):
         val = val.tobytes()
@@ -395,7 +396,7 @@ def get_date(dgram: bytes, start_index: int) -> tuple[float, int]:
       returns osc_immediately (0) if the corresponding OSC sequence was found.
 
     Raises:
-      ParseError if the datagram could not be parsed.
+        ParseError: If the datagram could not be parsed.
     """
     if start_index < 0:
         raise ParseError("start_index < 0")
@@ -410,6 +411,14 @@ def get_date(dgram: bytes, start_index: int) -> tuple[float, int]:
 
 
 def write_date(system_time: int | float) -> bytes:
+    """Returns the 64-bit OSC timetag bytes for ``system_time`` or :data:`IMMEDIATELY`.
+
+    Args:
+        system_time: System time in seconds since the Unix epoch, or :data:`IMMEDIATELY`.
+
+    Raises:
+        BuildError: If ``system_time`` cannot be encoded as an NTP timestamp.
+    """
     if system_time == IMMEDIATELY:
         return ntp.IMMEDIATELY
 
@@ -420,10 +429,10 @@ def write_date(system_time: int | float) -> bytes:
 
 
 def write_rgba(val: int) -> bytes:
-    """Returns the datagram for the given rgba32 parameter value
+    """Returns the datagram for the given rgba32 parameter value.
 
     Raises:
-      - BuildError if the int could not be converted.
+        BuildError: If the int could not be converted.
     """
     try:
         return struct.pack(">I", val)
@@ -442,7 +451,7 @@ def get_rgba(dgram: bytes, start_index: int) -> tuple[int, int]:
       A tuple containing the integer and the new end index.
 
     Raises:
-      ParseError if the datagram could not be parsed.
+        ParseError: If the datagram could not be parsed.
     """
     try:
         if start_index < 0:
@@ -458,13 +467,12 @@ def get_rgba(dgram: bytes, start_index: int) -> tuple[int, int]:
 
 
 def write_midi(val: MidiPacket) -> bytes:
-    """Returns the datagram for the given MIDI message parameter value
+    """Returns the datagram for the given MIDI message parameter value.
 
-       A valid MIDI message: (port id, status byte, data1, data2).
+    A valid MIDI message is ``(port_id, status_byte, data1, data2)``.
 
     Raises:
-      - BuildError if the MIDI message could not be converted.
-
+        BuildError: If the MIDI message could not be converted.
     """
     try:
         length = len(val)
@@ -493,7 +501,7 @@ def get_midi(dgram: bytes, start_index: int) -> tuple[MidiPacket, int]:
       A tuple containing the MIDI message and the new end index.
 
     Raises:
-      ParseError if the datagram could not be parsed.
+        ParseError: If the datagram could not be parsed.
     """
     try:
         if start_index < 0:

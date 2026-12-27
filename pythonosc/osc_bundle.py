@@ -6,6 +6,7 @@ from pythonosc import osc_message
 from pythonosc.parsing import osc_types
 
 _BUNDLE_PREFIX = b"#bundle\x00"
+#: Maximum allowed nesting depth for recursive OSC bundles.
 MAX_BUNDLE_DEPTH = 64
 
 
@@ -91,7 +92,7 @@ class OscBundle:
 
     @property
     def num_contents(self) -> int:
-        """Shortcut for len(*bundle) returning the number of elements."""
+        """Shortcut for ``len(list(bundle))`` returning the number of elements."""
         return len(self._contents)
 
     @property

@@ -89,9 +89,9 @@ class Handler:
     ) -> None:
         """
         Args:
-            _callback Function that is called when handler is invoked
-            _args: Message causing invocation
-            _needs_reply_address Whether the client's ip address shall be passed as an argument or not
+            _callback: Function that is called when handler is invoked.
+            _args: Fixed arguments passed to the callback function.
+            _needs_reply_address: Whether the client's IP address shall be passed as an argument or not.
         """
         self.callback = _callback
         self.args = _args
@@ -353,18 +353,21 @@ class Dispatcher:
     async def async_call_handlers_for_packet(
         self, data: bytes, client_address: tuple[str, int]
     ) -> list:
-        """
-        This function calls the handlers registered to the dispatcher for
+        """This function calls the handlers registered to the dispatcher for
         every message it found in the packet.
+
         The process/thread granularity is thus the OSC packet, not the handler.
 
         If parameters were registered with the dispatcher, then the handlers are
-        called this way:
-          handler('/address that triggered the message',
-                  registered_param_list, osc_msg_arg1, osc_msg_arg2, ...)
-        if no parameters were registered, then it is just called like this:
-          handler('/address that triggered the message',
-                  osc_msg_arg1, osc_msg_arg2, osc_msg_param3, ...)
+        called as::
+
+            handler('/address that triggered the message',
+                    registered_param_list, osc_msg_arg1, osc_msg_arg2, ...)
+
+        If no parameters were registered, then it is called as::
+
+            handler('/address that triggered the message',
+                    osc_msg_arg1, osc_msg_arg2, osc_msg_param3, ...)
         """
 
         # Get OSC messages from all bundles or standalone message.

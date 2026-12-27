@@ -2,33 +2,37 @@
 
 Use like this:
 
-dispatcher = dispatcher.Dispatcher()
-# This will print all parameters to stdout.
-dispatcher.map("/bpm", print)
-server = ForkingOSCTCPServer((ip, port), dispatcher)
-server.serve_forever()
+.. code-block:: python
 
-or run the server on its own thread:
-server = ForkingOSCTCPServer((ip, port), dispatcher)
-server_thread = threading.Thread(target=server.serve_forever)
-server_thread.start()
-...
-server.shutdown()
+    dispatcher = Dispatcher()
+    # This will print all parameters to stdout.
+    dispatcher.map("/bpm", print)
+    server = ForkingOSCTCPServer((ip, port), dispatcher)
+    server.serve_forever()
 
+Or run the server on its own thread:
 
-Those servers are using the standard socketserver from the standard library:
-http://docs.python.org/library/socketserver.html
+.. code-block:: python
 
+    server = ForkingOSCTCPServer((ip, port), dispatcher)
+    server_thread = threading.Thread(target=server.serve_forever)
+    server_thread.start()
+    ...
+    server.shutdown()
 
-Alternatively, the AsyncOSCTCPServer server can be integrated with an
-asyncio event loop:
+Those servers are using the standard ``socketserver`` from the standard library:
+https://docs.python.org/library/socketserver.html
 
-async def main():
-    async with AsyncOSCTCPServer(ip, port, dispatcher) as server:
-        await server.start()  # Serves until the task is cancelled
+Alternatively, :class:`AsyncOSCTCPServer` can be integrated with an
+``asyncio`` event loop:
 
-asyncio.run(main())
+.. code-block:: python
 
+    async def main():
+        async with AsyncOSCTCPServer(ip, port, dispatcher) as server:
+            await server.start()  # Serves until the task is cancelled
+
+    asyncio.run(main())
 """
 
 import asyncio

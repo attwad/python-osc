@@ -25,12 +25,16 @@
 
 import re
 
+#: SLIP frame delimiter byte (``0xC0``).
 END = b"\xc0"
+#: SLIP escape byte (``0xDB``).
 ESC = b"\xdb"
+#: SLIP escaped END byte (``0xDC``).
 ESC_END = b"\xdc"
+#: SLIP escaped ESC byte (``0xDD``).
 ESC_ESC = b"\xdd"
+#: Two consecutive SLIP END delimiter bytes (``0xC0 0xC0``).
 END_END = b"\xc0\xc0"
-"""These constants represent the special SLIP bytes"""
 
 
 class ProtocolError(ValueError):

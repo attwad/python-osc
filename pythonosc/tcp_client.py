@@ -16,7 +16,7 @@ from pythonosc.parsing.framing import FramingParser
 
 
 class TCPClient:
-    """OSC client to send :class:`OscMessage` or :class:`OscBundle` via TCP"""
+    """OSC client to send :class:`~pythonosc.osc_message.OscMessage` or :class:`~pythonosc.osc_bundle.OscBundle` via TCP"""
 
     def __init__(
         self,
@@ -75,7 +75,7 @@ class TCPClient:
         self.close()
 
     def send(self, content: OscMessage | OscBundle) -> None:
-        """Sends an :class:`OscMessage` or :class:`OscBundle` via TCP
+        """Sends an :class:`~pythonosc.osc_message.OscMessage` or :class:`~pythonosc.osc_bundle.OscBundle` via TCP
 
         Args:
             content: Message or bundle to be sent
@@ -127,12 +127,12 @@ class TCPClient:
 
 
 class SimpleTCPClient(TCPClient):
-    """Simple OSC client that automatically builds :class:`OscMessage` from arguments"""
+    """Simple OSC client that automatically builds :class:`~pythonosc.osc_message.OscMessage` from arguments"""
 
     def send_message(
         self, address: str, value: ArgValue | Iterable[ArgValue] = ()
     ) -> None:
-        """Build :class:`OscMessage` from arguments and send to server
+        """Build :class:`~pythonosc.osc_message.OscMessage` from arguments and send to server
 
         Args:
             address: OSC address the message shall go to
@@ -151,18 +151,18 @@ class SimpleTCPClient(TCPClient):
 
 
 class TCPDispatchClient(SimpleTCPClient):
-    """OSC TCP Client that includes a :class:`Dispatcher` for handling responses and other messages from the server"""
+    """OSC TCP Client that includes a :class:`~pythonosc.dispatcher.Dispatcher` for handling responses and other messages from the server"""
 
     def __init__(self, *args: Any, dispatcher: Dispatcher | None = None, **kwargs: Any):
         self.dispatcher = dispatcher or Dispatcher()
         super().__init__(*args, **kwargs)
 
     def handle_messages(self, timeout_sec: float | None = None) -> None:
-        """Wait :int:`timeout` seconds for a message from the server and process each message with the registered
-        handlers.  Continue until a timeout occurs.
+        """Wait ``timeout_sec`` seconds for a message from the server and process each message with the registered
+        handlers. Continue until a timeout occurs.
 
         Args:
-            timeout: Time in seconds to wait for a message
+            timeout_sec: Time in seconds to wait for a message.
         """
         r = self.receive(timeout_sec)
         while r:
@@ -172,7 +172,7 @@ class TCPDispatchClient(SimpleTCPClient):
 
 
 class AsyncTCPClient:
-    """Async OSC client to send :class:`OscMessage` or :class:`OscBundle` via TCP"""
+    """Async OSC client to send :class:`~pythonosc.osc_message.OscMessage` or :class:`~pythonosc.osc_bundle.OscBundle` via TCP"""
 
     def __init__(
         self,
@@ -213,7 +213,7 @@ class AsyncTCPClient:
         await self.close()
 
     def send(self, content: OscMessage | OscBundle) -> Awaitable[None]:
-        """Sends an :class:`OscMessage` or :class:`OscBundle` via TCP
+        """Sends an :class:`~pythonosc.osc_message.OscMessage` or :class:`~pythonosc.osc_bundle.OscBundle` via TCP
 
         Args:
             content: Message or bundle to be sent
@@ -281,12 +281,12 @@ class AsyncTCPClient:
 
 
 class AsyncSimpleTCPClient(AsyncTCPClient):
-    """Simple OSC client that automatically builds :class:`OscMessage` from arguments"""
+    """Simple OSC client that automatically builds :class:`~pythonosc.osc_message.OscMessage` from arguments"""
 
     async def send_message(
         self, address: str, value: ArgValue | Iterable[ArgValue] = ()
     ) -> None:
-        """Build :class:`OscMessage` from arguments and send to server
+        """Build :class:`~pythonosc.osc_message.OscMessage` from arguments and send to server
 
         Args:
             address: OSC address the message shall go to
@@ -305,18 +305,18 @@ class AsyncSimpleTCPClient(AsyncTCPClient):
 
 
 class AsyncDispatchTCPClient(AsyncTCPClient):
-    """OSC Client that includes a :class:`Dispatcher` for handling responses and other messages from the server"""
+    """OSC Client that includes a :class:`~pythonosc.dispatcher.Dispatcher` for handling responses and other messages from the server"""
 
     def __init__(self, *args: Any, dispatcher: Dispatcher | None = None, **kwargs: Any):
         self.dispatcher = dispatcher or Dispatcher()
         super().__init__(*args, **kwargs)
 
     async def handle_messages(self, timeout: float | None = None) -> None:
-        """Wait :int:`timeout` seconds for a message from the server and process each message with the registered
-        handlers.  Continue until a timeout occurs.
+        """Wait ``timeout`` seconds for a message from the server and process each message with the registered
+        handlers. Continue until a timeout occurs.
 
         Args:
-            timeout: Time in seconds to wait for a message
+            timeout: Time in seconds to wait for a message.
         """
         msgs = await self.receive(timeout)
         while msgs:
