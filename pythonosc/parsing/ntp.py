@@ -5,8 +5,7 @@ import struct
 import time
 from typing import NamedTuple
 
-# 63 zero bits followed by a one in the least signifigant bit is a special
-# case meaning "immediately."
+#: 63 zero bits followed by a one in the least significant bit, meaning "immediately."
 IMMEDIATELY = struct.pack(">Q", 1)
 
 # timetag * (1 / 2 ** 32) == l32bits + (r32bits / 1 ** 32)

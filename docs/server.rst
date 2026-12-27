@@ -1,13 +1,13 @@
 Server
 =========
 
-The server receives OSC Messages from connected clients and invoked the appropriate callback functions with the dispatcher. There are several server types available.
+The server receives OSC Messages from connected clients and invokes the appropriate callback functions with the dispatcher. There are several server types available.
 Server implementations are available for both UDP and TCP protocols.
 
 Blocking Server
 -----------------
 
-The blocking server type is the simplest of them all. Once it starts to serve, it blocks the program execution forever and remains idle inbetween handling requests. This type is good enough if your application is very simple and only has to react to OSC messages coming in and nothing else.
+The blocking server type is the simplest of them all. Once it starts to serve, it blocks the program execution forever and remains idle in between handling requests. This type is good enough if your application is very simple and only has to react to OSC messages coming in and nothing else.
 
 .. code-block:: python
 
@@ -37,7 +37,7 @@ The blocking server type is the simplest of them all. Once it starts to serve, i
 Threading Server
 ------------------
 
-Each incoming packet will be handled in it's own thread. This also blocks further program execution, but allows concurrent handling of multiple incoming messages. Otherwise usage is identical to blocking type. Use for lightweight message handlers.
+Each incoming packet will be handled in its own thread. This also blocks further program execution, but allows concurrent handling of multiple incoming messages. Otherwise usage is identical to blocking type. Use for lightweight message handlers.
 
 
 Forking Server
@@ -82,7 +82,7 @@ Use this mode if you have a main program loop that needs to run without being bl
 
 
     async def init_main():
-        server = AsyncIOOSCUDPServer((ip, port), dispatcher, asyncio.get_event_loop())
+        server = AsyncIOOSCUDPServer((ip, port), dispatcher, asyncio.get_running_loop())
         transport, protocol = await server.create_serve_endpoint()  # Create datagram endpoint and start serving
 
         await loop()  # Enter main loop of program
@@ -119,6 +119,36 @@ This mode comes without a main loop. You only have the OSC server running in the
     server = AsyncIOOSCUDPServer((ip, port), dispatcher, loop)
     server.serve()  # Create datagram endpoint and return
     loop.run_forever()
+
+
+TCP Servers
+-----------
+
+TCP server equivalents are provided in :mod:`pythonosc.osc_tcp_server`
+(:class:`~pythonosc.osc_tcp_server.BlockingOSCTCPServer`,
+:class:`~pythonosc.osc_tcp_server.ThreadingOSCTCPServer`,
+:class:`~pythonosc.osc_tcp_server.ForkingOSCTCPServer` on POSIX platforms, and
+:class:`~pythonosc.osc_tcp_server.AsyncOSCTCPServer`). They default to OSC 1.1
+SLIP framing (``mode="1.1"``) and also support OSC 1.0 length-prefixed framing
+(``mode="1.0"``):
+
+.. code-block:: python
+
+    import asyncio
+
+    from pythonosc.dispatcher import Dispatcher
+    from pythonosc.osc_tcp_server import AsyncOSCTCPServer
+
+    dispatcher = Dispatcher()
+    dispatcher.map("/filter", print)
+
+
+    async def main():
+        async with AsyncOSCTCPServer("127.0.0.1", 1337, dispatcher, mode="1.1") as server:
+            await server.start()
+
+
+    asyncio.run(main())
 
 
 Server Module Documentation

@@ -167,5 +167,7 @@ class FramingParser:
         self.start = 0
 
 
+#: Default OSC 1.1 SLIP stream framing codec instance.
 SLIP_FRAMING: Framing = SLIPFraming()
+#: OSC 1.0 binary length-prefixed stream framing codec instance.
 BINARY_LENGTH_FRAMING: Framing = BinaryLengthFraming()

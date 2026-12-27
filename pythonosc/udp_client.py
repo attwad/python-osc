@@ -11,7 +11,7 @@ from pythonosc.osc_message_builder import ArgValue, build_msg
 
 
 class UDPClient:
-    """OSC client to send :class:`OscMessage` or :class:`OscBundle` via UDP"""
+    """OSC client to send :class:`~pythonosc.osc_message.OscMessage` or :class:`~pythonosc.osc_bundle.OscBundle` via UDP"""
 
     def __init__(
         self,
@@ -77,7 +77,7 @@ class UDPClient:
         self._sock.close()
 
     def send(self, content: OscMessage | OscBundle) -> None:
-        """Sends an :class:`OscMessage` or :class:`OscBundle` via UDP
+        """Sends an :class:`~pythonosc.osc_message.OscMessage` or :class:`~pythonosc.osc_bundle.OscBundle` via UDP
 
         Args:
             content: Message or bundle to be sent
@@ -85,7 +85,7 @@ class UDPClient:
         self._sock.sendto(content.dgram, (self._address, self._port))
 
     def receive(self, timeout: float | None = None) -> bytes:
-        """Wait :int:`timeout` seconds for a message an return the raw bytes
+        """Wait ``timeout`` seconds for a message and return the raw bytes.
 
         Args:
             timeout: Number of seconds to wait for a message.
@@ -112,12 +112,12 @@ class UDPClient:
 
 
 class SimpleUDPClient(UDPClient):
-    """Simple OSC client that automatically builds :class:`OscMessage` from arguments"""
+    """Simple OSC client that automatically builds :class:`~pythonosc.osc_message.OscMessage` from arguments"""
 
     def send_message(
         self, address: str, value: ArgValue | Iterable[ArgValue] = ()
     ) -> None:
-        """Build :class:`OscMessage` from arguments and send to server
+        """Build :class:`~pythonosc.osc_message.OscMessage` from arguments and send to server
 
         Args:
             address: OSC address the message shall go to
@@ -130,7 +130,7 @@ class SimpleUDPClient(UDPClient):
         self.send(msg)
 
     def get_messages(self, timeout: float | None = None) -> Generator:
-        """Wait :int:`timeout` seconds for a message from the server and convert it to a :class:`OscMessage`
+        """Wait ``timeout`` seconds for a message from the server and convert it to an :class:`~pythonosc.osc_message.OscMessage`.
 
         Args:
             timeout: Time in seconds to wait for a message.
@@ -143,7 +143,7 @@ class SimpleUDPClient(UDPClient):
 
 
 class DispatchClient(SimpleUDPClient):
-    """OSC Client that includes a :class:`Dispatcher` for handling responses and other messages from the server"""
+    """OSC Client that includes a :class:`~pythonosc.dispatcher.Dispatcher` for handling responses and other messages from the server"""
 
     def __init__(
         self,
@@ -162,7 +162,7 @@ class DispatchClient(SimpleUDPClient):
             allow_broadcast: Allow for broadcast transmissions
             family: address family parameter (passed to socket.getaddrinfo)
             timeout: Default timeout in seconds for socket operations
-            dispatcher: Optional :class:`Dispatcher` instance; creates a new one if omitted
+            dispatcher: Optional :class:`~pythonosc.dispatcher.Dispatcher` instance; creates a new one if omitted
         """
         super().__init__(
             address,
@@ -174,8 +174,8 @@ class DispatchClient(SimpleUDPClient):
         self.dispatcher = dispatcher if dispatcher is not None else Dispatcher()
 
     def handle_messages(self, timeout: float | None = None) -> None:
-        """Wait :int:`timeout` seconds for a message from the server and process each message with the registered
-        handlers.  Continue until a timeout occurs.
+        """Wait ``timeout`` seconds for a message from the server and process each message with the registered
+        handlers. Continue until a timeout occurs.
 
         Args:
             timeout: Time in seconds to wait for a message.

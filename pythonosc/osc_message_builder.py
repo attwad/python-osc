@@ -63,7 +63,7 @@ class OscMessageBuilder:
         """Initialize a new builder for a message.
 
         Args:
-          - address: The osc address to send this message to.
+            address: The OSC address to send this message to.
         """
         self._address = address
         self._args: list[tuple[str, ArgValue | None]] = []
@@ -96,11 +96,13 @@ class OscMessageBuilder:
         """Add a typed argument to this message.
 
         Args:
-          - arg_value: The corresponding value for the argument.
-          - arg_type: A value in ARG_TYPE_* defined in this class,
-                      if none then the type will be guessed.
+            arg_value: The corresponding value for the argument.
+            arg_type: A value in ``ARG_TYPE_*`` defined in this class,
+                or a nested list of types for an OSC array. If ``None``,
+                the type is inferred from ``arg_value``.
+
         Raises:
-          - ValueError: if the type is not supported.
+            ValueError: If the type is not supported or does not match ``arg_value``.
         """
         if arg_type is not None and not self._valid_type(arg_type):
             raise ValueError(
@@ -169,11 +171,11 @@ class OscMessageBuilder:
         """Builds an OscMessage from the current state of this builder.
 
         Raises:
-          - BuildError: if the message could not be build or if the address
-                        was empty.
+            BuildError: If the message could not be built or if the address
+                was empty.
 
         Returns:
-          - an osc_message.OscMessage instance.
+            An :class:`~pythonosc.osc_message.OscMessage` instance.
         """
         if not self._address:
             raise BuildError("OSC addresses cannot be empty")

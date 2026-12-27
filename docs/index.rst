@@ -4,7 +4,12 @@
    contain the root `toctree` directive.
 
 Python-osc - OSC server and client in pure python
-====================================================
+=================================================
+
+``python-osc`` implements a pure-Python Open Sound Control (OSC 1.0 and 1.1)
+server and client with zero external dependencies. It provides access to a
+versatile protocol used in musical instruments, controller hardware, and
+real-time control applications.
 
 .. toctree::
    :maxdepth: 2
@@ -13,15 +18,10 @@ Python-osc - OSC server and client in pure python
    dispatcher
    client
    server
-
-
-Python-osc implements a server and client for Open Sound Control.
-It allows a python access to a versatile protocol used in many musical instruments, controller hardware and control applications.
-
-
-
-
-
+   messages
+   bundles
+   packet
+   parsing
 
 Indices and tables
 ==================
