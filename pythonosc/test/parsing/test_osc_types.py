@@ -558,6 +558,45 @@ class TestNTPTimestamp(unittest.TestCase):
         dgram = b"\x00" * 8
         self.assertRaises(osc_types.ParseError, osc_types.get_date, dgram, 2)
 
+    def test_get_date_raises_on_type_error(self):
+        for case in (None, True, "12345678", [0] * 8):
+            with self.subTest(case=case):
+                with self.assertRaises(osc_types.ParseError) as ctx:
+                    osc_types.get_date(cast(bytes, case), 0)
+                self.assertIsInstance(ctx.exception.__cause__, TypeError)
+
+    def test_get_date_precision_regression(self):
+        cases = [
+            (
+                ntp.Timestamp(3980000000, 0x400),
+                (3980000000 - ntp._NTP_DELTA) + 0x400 * ntp._NTP_TIMESTAMP_TO_SECONDS,
+            ),
+            (
+                ntp.Timestamp(2208988800, 1),
+                ntp._NTP_TIMESTAMP_TO_SECONDS,
+            ),
+        ]
+        for ts, expected in cases:
+            with self.subTest(ts=ts):
+                raw = struct.pack(">II", ts.seconds, ts.fraction)
+                val, next_index = osc_types.get_date(raw, 0)
+                self.assertEqual(expected, val)
+                self.assertEqual(8, next_index)
+                self.assertEqual(ntp.ntp_to_system_time(raw), val)
+
+                padded = b"skip" + raw + b"tail"
+                val2, next_index2 = osc_types.get_date(padded, 4)
+                self.assertEqual(expected, val2)
+                self.assertEqual(12, next_index2)
+
+    def test_write_date_rejects_bool(self):
+        for value in (False, True):
+            with (
+                self.subTest(value=value),
+                self.assertRaises(osc_types.BuildError),
+            ):
+                osc_types.write_date(value)
+
     def test_write_date(self):
         time = 1569899476.167749  # known round(time.time(), 6)
         timetag = b"\xe1=BT*\xf1\x98\x00"
@@ -653,12 +692,27 @@ class TestBuildMethods(unittest.TestCase):
     def test_blob(self):
         self.assertEqual(b"\x00\x00\x00\x00", osc_types.write_blob(b""))
         self.assertEqual(
+            b"\x00\x00\x00\x01\xaa\x00\x00\x00", osc_types.write_blob(b"\xaa")
+        )
+        self.assertEqual(
             b"\x00\x00\x00\x02\x00\x01\x00\x00", osc_types.write_blob(b"\x00\x01")
+        )
+        self.assertEqual(
+            b"\x00\x00\x00\x03\x01\x02\x03\x00",
+            osc_types.write_blob(b"\x01\x02\x03"),
         )
         self.assertEqual(
             b"\x00\x00\x00\x04\x00\x01\x02\x03",
             osc_types.write_blob(b"\x00\x01\x02\x03"),
         )
+        self.assertEqual(
+            b"\x00\x00\x00\x05\x00\x01\x02\x03\x04\x00\x00\x00",
+            osc_types.write_blob(b"\x00\x01\x02\x03\x04"),
+        )
+        large = bytes(range(256)) * 16 + b"\x01"
+        encoded = osc_types.write_blob(large)
+        self.assertEqual(0, len(encoded) % 4)
+        self.assertEqual((large, len(encoded)), osc_types.get_blob(encoded, 0))
 
     def test_blob_accepts_bytearray_and_memoryview(self):
         expected = b"\x00\x00\x00\x02\x00\x01\x00\x00"
@@ -731,6 +785,129 @@ class TestNegativeStartIndex(unittest.TestCase):
                     self.assertRaises(osc_types.ParseError),
                 ):
                     getter(dgram, start_index)
+
+
+class TestFixedWidthGetters(unittest.TestCase):
+    def test_bytearray_and_nonzero_offset(self):
+        self.assertEqual(
+            (42, 8),
+            osc_types.get_int(
+                cast(bytes, bytearray(b"skip" + struct.pack(">i", 42) + b"tail")), 4
+            ),
+        )
+        self.assertEqual(
+            (-1234567890123, 12),
+            osc_types.get_int64(
+                cast(
+                    bytes,
+                    bytearray(b"skip" + struct.pack(">q", -1234567890123) + b"tail"),
+                ),
+                4,
+            ),
+        )
+        self.assertEqual(
+            (0xFEDCBA9876543210, 12),
+            osc_types.get_uint64(
+                cast(
+                    bytes,
+                    bytearray(
+                        b"skip" + struct.pack(">Q", 0xFEDCBA9876543210) + b"tail"
+                    ),
+                ),
+                4,
+            ),
+        )
+        self.assertEqual(
+            (3.25, 12),
+            osc_types.get_double(
+                cast(bytes, bytearray(b"skip" + struct.pack(">d", 3.25) + b"tail")),
+                4,
+            ),
+        )
+        self.assertEqual(
+            (0x11223344, 8),
+            osc_types.get_rgba(
+                cast(
+                    bytes, bytearray(b"skip" + struct.pack(">I", 0x11223344) + b"tail")
+                ),
+                4,
+            ),
+        )
+        self.assertEqual(
+            ((1, 144, 60, 127), 8),
+            osc_types.get_midi(cast(bytes, bytearray(b"skip\x01\x90\x3c\x7ftail")), 4),
+        )
+        self.assertEqual(
+            ((datetime(1970, 1, 1, 0, 0, 0), 0x80000000), 12),
+            osc_types.get_timetag(
+                cast(
+                    bytes,
+                    bytearray(
+                        b"skip"
+                        + struct.pack(">II", ntp._NTP_DELTA, 0x80000000)
+                        + b"tail"
+                    ),
+                ),
+                4,
+            ),
+        )
+        self.assertEqual(
+            (osc_types.IMMEDIATELY, 12),
+            osc_types.get_date(
+                cast(bytes, bytearray(b"skip" + ntp.IMMEDIATELY + b"tail")), 4
+            ),
+        )
+        self.assertEqual(
+            (0.5, 12),
+            osc_types.get_date(
+                cast(
+                    bytes,
+                    bytearray(
+                        b"skip"
+                        + struct.pack(">II", ntp._NTP_DELTA, 0x80000000)
+                        + b"tail"
+                    ),
+                ),
+                4,
+            ),
+        )
+
+    def test_non_bytes_inputs_raise_parse_error(self):
+        getters = [
+            osc_types.get_int,
+            osc_types.get_int64,
+            osc_types.get_uint64,
+            osc_types.get_double,
+            osc_types.get_rgba,
+            osc_types.get_midi,
+            osc_types.get_timetag,
+            osc_types.get_date,
+        ]
+        for getter in getters:
+            for invalid in (None, True, "01234567", [0] * 8):
+                with self.subTest(getter=getter.__name__, invalid=invalid):
+                    with self.assertRaises(osc_types.ParseError) as ctx:
+                        getter(cast(bytes, invalid), 0)
+                    self.assertIsInstance(ctx.exception.__cause__, TypeError)
+
+    def test_start_index_past_end_raises_parse_error(self):
+        getters = [
+            (osc_types.get_int, b"\x00" * 4),
+            (osc_types.get_int64, b"\x00" * 8),
+            (osc_types.get_uint64, b"\x00" * 8),
+            (osc_types.get_double, b"\x00" * 8),
+            (osc_types.get_rgba, b"\x00" * 4),
+            (osc_types.get_midi, b"\x00" * 4),
+            (osc_types.get_timetag, b"\x00" * 8),
+            (osc_types.get_date, b"\x00" * 8),
+        ]
+        for getter, buf in getters:
+            for start_index in (1, len(buf), len(buf) + 10):
+                with (
+                    self.subTest(getter=getter.__name__, start_index=start_index),
+                    self.assertRaises(osc_types.ParseError),
+                ):
+                    getter(buf, start_index)
 
 
 if __name__ == "__main__":
