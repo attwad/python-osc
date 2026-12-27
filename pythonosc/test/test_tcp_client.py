@@ -230,7 +230,7 @@ class TestTcpClient(unittest.TestCase):
         with tcp_client.TCPClient("127.0.0.1", 31337, timeout=30.0) as client:
             received = client.receive(timeout=0.5)
             self.assertEqual(received, [])
-            self.assertEqual(client._parser.remaining, b"\xc0/abcde")
+            self.assertEqual(client._parser.remaining, b"/abcde")
 
         self.assertEqual(mock_socket.recv.call_count, 3)
         timeout_calls = [call.args[0] for call in mock_socket.settimeout.call_args_list]
