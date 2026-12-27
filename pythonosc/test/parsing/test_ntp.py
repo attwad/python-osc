@@ -30,10 +30,56 @@ class TestNTP(unittest.TestCase):
             10**400,
             "not a timestamp",
             None,
+            True,
+            False,
         ]
         for value in invalid_timestamps:
             with self.subTest(value=value), self.assertRaises(ntp.NtpError):
                 ntp.system_time_to_ntp(value)  # type: ignore[arg-type]
+
+    def test_ntp_to_system_time_precision_regression(self):
+        cases = [
+            (
+                ntp.Timestamp(3980000000, 0x400),
+                (3980000000 - ntp._NTP_DELTA) + 0x400 * ntp._NTP_TIMESTAMP_TO_SECONDS,
+            ),
+            (
+                ntp.Timestamp(2208988800, 1),
+                ntp._NTP_TIMESTAMP_TO_SECONDS,
+            ),
+            (
+                ntp.Timestamp(0, 0),
+                float(-ntp._NTP_DELTA),
+            ),
+            (
+                ntp.Timestamp(0xFFFFFFFF, 0xFFFFFFFF),
+                (0xFFFFFFFF - ntp._NTP_DELTA)
+                + 0xFFFFFFFF * ntp._NTP_TIMESTAMP_TO_SECONDS,
+            ),
+        ]
+        for ts, expected in cases:
+            with self.subTest(ts=ts):
+                raw = struct.pack(">II", ts.seconds, ts.fraction)
+                actual = ntp.ntp_to_system_time(raw)
+                self.assertIs(type(actual), float)
+                self.assertEqual(expected, actual)
+
+        # Ensure sub-second bits are not rounded away to whole seconds.
+        self.assertNotEqual(
+            3980000000 - ntp._NTP_DELTA,
+            ntp.ntp_to_system_time(struct.pack(">II", 3980000000, 0x400)),
+        )
+        self.assertNotEqual(
+            0.0,
+            ntp.ntp_to_system_time(struct.pack(">II", 2208988800, 1)),
+        )
+
+    def test_ntp_to_system_time_invalid_inputs_raise_ntp_error(self):
+        for value in (b"", b"\x00" * 7, b"\x00" * 9, None, True, "12345678"):
+            with self.subTest(value=value):
+                with self.assertRaises(ntp.NtpError) as ctx:
+                    ntp.ntp_to_system_time(value)  # type: ignore[arg-type]
+                self.assertIsNotNone(ctx.exception.__cause__)
 
     def test_system_time_to_ntp_boundaries_and_fractional_precision(self):
         # Exact NTP epoch (1900-01-01 00:00:00 UTC)

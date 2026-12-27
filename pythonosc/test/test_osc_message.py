@@ -1,7 +1,8 @@
 import unittest
 from datetime import datetime
 
-from pythonosc import osc_message
+from pythonosc import osc_message, osc_message_builder
+from pythonosc.parsing import osc_types
 
 # Datagrams sent by Reaktor 5.8 by Native Instruments (c).
 _DGRAM_KNOB_ROTATES = b"/FB\x00,f\x00\x00>xca=q"
@@ -119,12 +120,52 @@ class TestOscMessage(unittest.TestCase):
     def test_raises_on_empty_datargram(self):
         self.assertRaises(osc_message.ParseError, osc_message.OscMessage, b"")
 
-    def test_ignores_unknown_param(self):
-        msg = osc_message.OscMessage(_DGRAM_UNKNOWN_PARAM_TYPE)
-        self.assertEqual("/SYNC", msg.address)
+    def test_raises_on_unknown_param_type(self):
+        cases = [
+            _DGRAM_UNKNOWN_PARAM_TYPE,
+            b"/SYNC\x00\x00\x00,fxi\x00\x00\x00\x00?\x00\x00\x00\x00\x00\x00\x01",
+            b"/SYNC\x00\x00\x00,[x]\x00",
+        ]
+        for dgram in cases:
+            with self.subTest(dgram=dgram):
+                self.assertRaises(osc_message.ParseError, osc_message.OscMessage, dgram)
+
+    def test_infinitum_param(self):
+        msg = osc_message.OscMessage(b"/bang\x00\x00\x00,I\x00\x00")
+        self.assertEqual("/bang", msg.address)
         self.assertEqual(1, len(msg.params))
-        self.assertTrue(isinstance(msg.params[0], float))
-        self.assertAlmostEqual(0.5, msg.params[0])
+        self.assertIs(osc_message.INFINITUM, msg.params[0])
+        self.assertIs(osc_message.IMPULSE, msg.params[0])
+        self.assertEqual("/bang INFINITUM", str(msg))
+
+        # 0-byte payload must not shift subsequent argument offsets.
+        mixed = osc_message.OscMessage(
+            b"/mix\x00\x00\x00\x00"
+            b",iI[I]s\x00"
+            b"\x00\x00\x00*"  # 42
+            b"ok\x00\x00"
+        )
+        self.assertEqual(
+            [42, osc_message.INFINITUM, [osc_message.INFINITUM], "ok"], mixed.params
+        )
+
+    def test_raises_on_address_without_leading_slash(self):
+        cases = [
+            b"SYNC\x00\x00\x00\x00",
+            b"SYNC\x00\x00\x00\x00,\x00\x00\x00",
+            b"SYNC\x00\x00\x00\x00,i\x00\x00\x00\x00\x00\x01",
+            b"\x00\x00\x00\x00",
+            b"\x00\x00\x00\x00,\x00\x00\x00",
+            b"a/b\x00,\x00\x00\x00",
+        ]
+        for dgram in cases:
+            with self.subTest(dgram=dgram):
+                self.assertRaises(osc_message.ParseError, osc_message.OscMessage, dgram)
+
+    def test_root_slash_address_is_valid(self):
+        msg = osc_message.OscMessage(b"/\x00\x00\x00")
+        self.assertEqual("/", msg.address)
+        self.assertEqual([], msg.params)
 
     def test_char_and_symbol_params(self):
         msg = osc_message.OscMessage(_DGRAM_CHAR_AND_SYMBOL_PARAMS)
@@ -139,12 +180,14 @@ class TestOscMessage(unittest.TestCase):
         )
 
     def test_raises_on_invalid_array(self):
-        self.assertRaises(
-            osc_message.ParseError, osc_message.OscMessage, b"/SYNC\x00\x00\x00[]]\x00"
-        )
-        self.assertRaises(
-            osc_message.ParseError, osc_message.OscMessage, b"/SYNC\x00\x00\x00[[]\x00"
-        )
+        for dgram in (
+            b"/SYNC\x00\x00\x00[]]\x00",
+            b"/SYNC\x00\x00\x00[[]\x00",
+            b"/SYNC\x00\x00\x00,[]]\x00\x00\x00\x00",
+            b"/SYNC\x00\x00\x00,[[]\x00\x00\x00\x00",
+        ):
+            with self.subTest(dgram=dgram):
+                self.assertRaises(osc_message.ParseError, osc_message.OscMessage, dgram)
 
     def test_raises_on_incorrect_datargram(self):
         self.assertRaises(osc_message.ParseError, osc_message.OscMessage, b"foobar")
@@ -154,6 +197,83 @@ class TestOscMessage(unittest.TestCase):
         self.assertEqual("/SYNC", msg.address)
         self.assertEqual(1, len(msg.params))
         self.assertEqual(512, len(msg.params[0]))
+
+    @staticmethod
+    def _make_nested_array_dgram(depth: int, *, closed: bool = True) -> bytes:
+        tag = "," + "[" * depth + ("i" + "]" * depth if closed else "")
+        dgram = osc_types.write_string("/a") + osc_types.write_string(tag)
+        if closed:
+            dgram += osc_types.write_int(42)
+        return dgram
+
+    def test_nested_array_at_max_depth(self):
+        depth = osc_message.MAX_ARRAY_DEPTH
+        msg = osc_message.OscMessage(self._make_nested_array_dgram(depth))
+        self.assertEqual(1, len(msg.params))
+        current: object = msg.params
+        for _ in range(depth):
+            self.assertIsInstance(current, list)
+            assert isinstance(current, list)
+            self.assertEqual(1, len(current))
+            current = current[0]
+        self.assertEqual([42], current)
+
+        # Sibling arrays at MAX_ARRAY_DEPTH are both allowed.
+        sibling_tag = "," + ("[" * depth + "]" * depth) * 2
+        sibling_dgram = osc_types.write_string("/a") + osc_types.write_string(
+            sibling_tag
+        )
+        sibling_msg = osc_message.OscMessage(sibling_dgram)
+        self.assertEqual(2, len(sibling_msg.params))
+
+    def test_nested_array_exceeding_max_depth_raises_parse_error(self):
+        for depth in (osc_message.MAX_ARRAY_DEPTH + 1, 1500):
+            for closed in (True, False):
+                with self.subTest(depth=depth, closed=closed):
+                    dgram = self._make_nested_array_dgram(depth, closed=closed)
+                    with self.assertRaises(osc_message.ParseError):
+                        osc_message.OscMessage(dgram)
+
+    def test_type_tag_property(self):
+        cases = [
+            (_DGRAM_ALL_STANDARD_TYPES_OF_PARAMS, ",ifsb"),
+            (b"/a\x00\x00,\x00\x00\x00", ","),
+            (_DGRAM_NO_PARAMS, ""),
+            (_DGRAM_COMPLEX_ARRAY_PARAMS, ",[i][[ss]][[i][i[s]]]"),
+            (_DGRAM_ALL_NON_STANDARD_TYPES_OF_PARAMS, ",TFN[]th"),
+            (_DGRAM_CHAR_AND_SYMBOL_PARAMS, ",cSic"),
+            (b"/bang\x00\x00\x00,I\x00\x00", ",I"),
+        ]
+        for dgram, expected_tag in cases:
+            with self.subTest(expected_tag=expected_tag):
+                msg = osc_message.OscMessage(dgram)
+                self.assertEqual(expected_tag, msg.type_tag)
+
+        msg = osc_message.OscMessage(_DGRAM_ALL_STANDARD_TYPES_OF_PARAMS)
+        with self.assertRaises(AttributeError):
+            msg.type_tag = ",i"  # type: ignore[misc]
+
+    def test_str_and_repr(self):
+        empty_legacy = osc_message.OscMessage(_DGRAM_NO_PARAMS)
+        self.assertEqual("/SYNC", str(empty_legacy))
+        self.assertEqual(
+            "OscMessage(address='/SYNC', type_tag='', params=[])",
+            repr(empty_legacy),
+        )
+
+        empty_tagged = osc_message_builder.build_msg("/ping")
+        self.assertEqual("/ping", str(empty_tagged))
+        self.assertEqual(
+            "OscMessage(address='/ping', type_tag=',', params=[])",
+            repr(empty_tagged),
+        )
+
+        msg = osc_message_builder.build_msg("/a", [1, "hi"])
+        self.assertEqual("/a 1 hi", str(msg))
+        self.assertEqual(
+            "OscMessage(address='/a', type_tag=',is', params=[1, 'hi'])",
+            repr(msg),
+        )
 
 
 if __name__ == "__main__":

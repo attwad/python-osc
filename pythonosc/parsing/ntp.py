@@ -5,8 +5,7 @@ import struct
 import time
 from typing import NamedTuple
 
-# 63 zero bits followed by a one in the least signifigant bit is a special
-# case meaning "immediately."
+#: 63 zero bits followed by a one in the least significant bit, meaning "immediately."
 IMMEDIATELY = struct.pack(">Q", 1)
 
 # timetag * (1 / 2 ** 32) == l32bits + (r32bits / 1 ** 32)
@@ -39,14 +38,18 @@ def parse_timestamp(timestamp: int) -> Timestamp:
 def ntp_to_system_time(timestamp: bytes) -> float:
     """Convert a NTP timestamp to system time in seconds."""
     try:
-        ts = struct.unpack(">Q", timestamp)[0]
-    except Exception as e:
+        seconds: int
+        fraction: int
+        seconds, fraction = struct.unpack(">II", timestamp)
+    except (struct.error, TypeError) as e:
         raise NtpError(e) from e
-    return ts * _NTP_TIMESTAMP_TO_SECONDS - _NTP_DELTA
+    return (seconds - _NTP_DELTA) + fraction * _NTP_TIMESTAMP_TO_SECONDS
 
 
 def system_time_to_ntp(seconds: float) -> bytes:
     """Convert a system time in seconds to NTP timestamp."""
+    if isinstance(seconds, bool):
+        raise NtpError(f"Expected numeric timestamp, got {seconds!r}")
     try:
         whole_seconds, fractional_seconds = divmod(seconds, 1)
         ntp_seconds = int(whole_seconds) + _NTP_DELTA

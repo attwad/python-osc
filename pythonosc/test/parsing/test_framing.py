@@ -1,6 +1,10 @@
+from abc import ABC
+
 from pytest import fixture, mark, raises
 
+from pythonosc.parsing import slip
 from pythonosc.parsing.framing import (
+    SLIP_FRAMING,
     BinaryLengthFraming,
     Framing,
     FramingParser,
@@ -46,11 +50,16 @@ class CommonFramingTest:
     def test_incomplete(self, framing: Framing, n: int, m: int) -> None:
         message_a = framing.encode(b"test")
         message_b = framing.encode(b"cut here")
-        data = (message_a + message_b)[:-n]
+        full = message_a + message_b
+        data = full[:-n]
+        tail = full[len(data) :]
         messages, consumed = framing.decode_stream(data)
 
-        assert messages == messages[:m]
-        assert data[consumed:] == data[len(message_a) :]
+        assert messages == [b"test"][:m]
+        assert consumed >= (len(message_a) if m else 0)
+        rest_messages, rest_consumed = framing.decode_stream(data[consumed:] + tail)
+        assert messages + rest_messages == [b"test", b"cut here"]
+        assert rest_consumed == len(data) - consumed + len(tail)
 
     def test_decode_with_start(self, framing: Framing) -> None:
         garbage = b"garbage"
@@ -104,6 +113,29 @@ class TestSLIPFraming(CommonFramingTest):
         for byte in data:
             actual.extend(parser.feed(bytes([byte])))
         assert actual == expected
+        assert parser.remaining == b""
+
+    def test_leading_end_bytes_before_incomplete_frame_consumed(
+        self, framing: Framing
+    ) -> None:
+        assert framing.decode_stream(b"\xc0\xc0\xc0abc") == ([], 3)
+        assert framing.decode_stream(b"\xc0one\xc0\xc0\xc0two") == ([b"one"], 7)
+        assert framing.decode_stream(b"junk\xc0\xc0abc", start=4) == ([], 2)
+
+    def test_leading_end_bytes_do_not_inflate_pending_buffer(self) -> None:
+        parser = FramingParser(SLIP_FRAMING, max_buffer_size=16)
+        assert parser.feed(b"\xc0" * 10 + b"abc") == []
+        assert parser.remaining == b"abc"
+        assert parser.feed(b"def\xc0") == [b"abcdef"]
+        assert parser.remaining == b""
+
+    def test_consecutive_end_bytes_between_frames_do_not_inflate_pending_buffer(
+        self,
+    ) -> None:
+        parser = FramingParser(SLIP_FRAMING, max_buffer_size=16)
+        assert parser.feed(b"\xc0one\xc0" + b"\xc0" * 8 + b"ab") == [b"one"]
+        assert parser.remaining == b"ab"
+        assert parser.feed(b"cd\xc0") == [b"abcd"]
         assert parser.remaining == b""
 
 
@@ -179,6 +211,40 @@ class TestFramingParser:
     def test_compaction(self, parser: FramingParser) -> None:
         for _ in range(4):
             assert parser.feed(b"[tests]") == [b"tests"]
+            assert len(parser.buf) == 0
+            assert parser.start == 0
+
+    def test_compaction_with_partial_frame_then_reclaims(
+        self, parser: FramingParser
+    ) -> None:
+        assert parser.feed(b"[12345][67") == [b"12345"]
+        assert parser.remaining == b"[67"
+        assert parser.start == 7
+        assert len(parser.buf) == 10
+
+        # Triggers compaction (10 + 7 > 16) while pending bytes (10) fit.
+        assert parser.feed(b"890][ab") == [b"67890"]
+        assert parser.remaining == b"[ab"
+        assert parser.start == 7
+        assert len(parser.buf) == 10
+
+        # Completing the remaining frame reclaims the buffer completely.
+        assert parser.feed(b"c]") == [b"abc"]
+        assert parser.remaining == b""
+        assert len(parser.buf) == 0
+        assert parser.start == 0
+
+    @mark.parametrize(
+        "framing",
+        [SquareFraming(), SLIPFraming(), BinaryLengthFraming()],
+    )
+    def test_reclaims_buffer_after_full_consumption(self, framing: Framing) -> None:
+        parser = FramingParser(framing)
+        payload = framing.encode(b"x" * 1024)
+        assert parser.feed(payload) == [b"x" * 1024]
+        assert len(parser.buf) == 0
+        assert parser.start == 0
+        assert parser.remaining == b""
 
     def test_reset(self, parser: FramingParser) -> None:
         parser.feed(b"[test]")
@@ -189,3 +255,71 @@ class TestFramingParser:
         parser.reset()
 
         assert parser.remaining == b""
+
+    @mark.parametrize("max_buffer_size", [0, -1, -100, False, True])
+    def test_invalid_max_buffer_size_raises(self, max_buffer_size: int) -> None:
+        with raises(ValueError, match="max_buffer_size must be a positive integer"):
+            FramingParser(SLIP_FRAMING, max_buffer_size=max_buffer_size)
+
+    def test_minimal_valid_max_buffer_size(self) -> None:
+        parser = FramingParser(SLIP_FRAMING, max_buffer_size=1)
+        assert parser.feed(b"\xc0") == []
+        assert parser.remaining == b""
+
+    def test_framing_is_abc(self) -> None:
+        assert issubclass(Framing, ABC)
+        with raises(TypeError):
+            Framing()  # type: ignore[abstract]
+
+
+class TestSlip:
+    @mark.parametrize(
+        "packet",
+        [
+            b"",
+            b"\xc0",
+            b"\xc0\xc0",
+            b"\xc0hello\xc0",
+            b"\xc0" + slip.ESC + slip.ESC_END + b"\xc0",
+            b"\xc0" + slip.ESC + slip.ESC_ESC + b"\xc0",
+            b"a" + slip.ESC + slip.ESC_END + slip.ESC + slip.ESC_ESC + b"b",
+        ],
+    )
+    def test_is_valid_accepts_valid_packets(self, packet: bytes) -> None:
+        assert slip.is_valid(packet) is True
+
+    @mark.parametrize(
+        "packet",
+        [
+            b"a\xc0b",
+            b"\xc0a\xc0b\xc0",
+            slip.ESC,
+            b"abc" + slip.ESC,
+            slip.ESC + b"\x00",
+            slip.ESC + b"\n",
+            slip.ESC + b"a",
+            slip.ESC + slip.ESC,
+        ],
+    )
+    def test_is_valid_rejects_invalid_packets(self, packet: bytes) -> None:
+        assert slip.is_valid(packet) is False
+        with raises(slip.ProtocolError) as exc_info:
+            slip.decode(packet)
+        assert exc_info.value.args == (packet,)
+
+    @mark.parametrize(
+        "payload",
+        [
+            b"",
+            b"plain",
+            slip.END,
+            slip.ESC,
+            slip.ESC_END,
+            slip.ESC_ESC,
+            b"mix" + slip.END + slip.ESC + slip.ESC_END + slip.ESC_ESC + b"end",
+        ],
+    )
+    def test_encode_decode_roundtrip(self, payload: bytes) -> None:
+        encoded = slip.encode(payload)
+        assert slip.is_valid(encoded) is True
+        assert slip.decode(encoded) == payload

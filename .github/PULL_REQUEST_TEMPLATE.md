@@ -12,7 +12,6 @@ Run locally before opening or updating this PR:
 - [ ] `uv run ruff check .`
 - [ ] `uv run mypy pythonosc examples`
 - [ ] `uv run pytest`
-- [ ] Did not edit `CHANGELOG.md` (assembled at release time)
 
 ## AI Assistance (optional)
 

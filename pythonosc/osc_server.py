@@ -5,7 +5,6 @@ import os
 import socket
 import socketserver
 import sys
-from collections.abc import Coroutine
 from socket import socket as _socket
 from typing import Any, cast
 
@@ -17,10 +16,37 @@ _RequestType = _socket | tuple[bytes, _socket]
 _AddressType = tuple[str, int] | str
 
 
+def _build_reply_dgram(reply: Any) -> bytes:
+    """Serialize a handler reply into an OSC datagram.
+
+    Supports returning an :class:`~pythonosc.osc_message.OscMessage` or
+    :class:`~pythonosc.osc_bundle.OscBundle` directly, a ``(address, *args)``
+    tuple, or an OSC address ``str``.
+    """
+    if isinstance(reply, osc_message.OscMessage | osc_bundle.OscBundle):
+        return reply.dgram
+    if isinstance(reply, tuple):
+        if not reply:
+            raise ValueError("Reply tuple must contain at least an OSC address")
+        # A list, as build_msg() takes a tuple of 4 bytes for a MIDI packet.
+        return build_msg(reply[0], list(reply[1:])).dgram
+    if isinstance(reply, str):
+        return build_msg(reply, []).dgram
+    raise TypeError(
+        "Handler reply must be an OscMessage, OscBundle, str, or tuple, "
+        f"got {type(reply).__name__}"
+    )
+
+
 class _UDPHandler(socketserver.BaseRequestHandler):
     """Handles correct UDP messages for all types of server."""
 
-    def __init__(self, request, client_address, server):
+    def __init__(
+        self,
+        request: Any,
+        client_address: Any,
+        server: socketserver.BaseServer,
+    ) -> None:
         self.socket = request[1]
         super().__init__(request, client_address, server)
 
@@ -37,11 +63,7 @@ class _UDPHandler(socketserver.BaseRequestHandler):
             self.request[0], self.client_address
         )
         for r in resp:
-            if not isinstance(r, tuple):
-                r = [r]
-            # A list, as build_msg() takes a tuple of 4 bytes for a MIDI packet.
-            msg = build_msg(r[0], list(r[1:]))
-            self.socket.sendto(msg.dgram, self.client_address)
+            self.socket.sendto(_build_reply_dgram(r), self.client_address)
 
 
 def _is_valid_request(request: _RequestType) -> bool:
@@ -78,13 +100,13 @@ class OSCUDPServer(socketserver.UDPServer):
         Args:
             server_address: IP and port of server
             dispatcher: Dispatcher this server will use
-            (optional) bind_and_activate: default=True defines if the server has to start on call of constructor
-            (optional) timeout: Default timeout in seconds for socket operations
-            (optional) family: socket.AF_INET or socket.AF_INET6. If None, it will be inferred from server_address.
+            bind_and_activate: Defines if the server has to start on call of constructor (default: ``True``)
+            timeout: Default timeout in seconds for socket operations
+            family: ``socket.AF_INET`` or ``socket.AF_INET6``. If ``None``, inferred from ``server_address``.
         """
         if family is not None:
             self.address_family = family
-        else:
+        elif isinstance(server_address[0], str) and server_address[0] != "":
             # Try to infer address family from server_address
             try:
                 infos = socket.getaddrinfo(
@@ -160,15 +182,17 @@ class AsyncIOOSCUDPServer:
         self,
         server_address: tuple[str, int],
         dispatcher: Dispatcher,
-        loop: asyncio.AbstractEventLoop,
+        loop: asyncio.AbstractEventLoop | None = None,
     ) -> None:
         """Initialize
 
         Args:
             server_address: IP and port of server
             dispatcher: Dispatcher this server shall use
-            loop: Event loop to add the server task to. Use ``asyncio.get_running_loop()`` in a coroutine and
-                ``asyncio.new_event_loop()`` in synchronous code.
+            loop: Optional event loop to add the server task to. If ``None`` (the default),
+                ``create_serve_endpoint()`` uses ``asyncio.get_running_loop()``. An explicit
+                event loop (e.g. ``asyncio.new_event_loop()``) is required for synchronous
+                ``serve()``.
         """
 
         self._server_address = server_address
@@ -202,16 +226,17 @@ class AsyncIOOSCUDPServer:
             if self.transport is None or self.transport.is_closing() is True:
                 return
             for r in resp:
-                if not isinstance(r, tuple):
-                    r = [r]
-                # A list, as build_msg() takes a tuple of 4 bytes for a MIDI packet.
-                msg = build_msg(r[0], list(r[1:]))
-                self.transport.sendto(msg.dgram, client_address)
+                self.transport.sendto(_build_reply_dgram(r), client_address)
 
         def datagram_received(
             self, data: bytes, client_address: tuple[str, int]
         ) -> None:
             if self._closing:
+                return
+            if not (
+                osc_bundle.OscBundle.dgram_is_bundle(data)
+                or osc_message.OscMessage.dgram_is_message(data)
+            ):
                 return
             loop = self._loop if self._loop is not None else asyncio.get_running_loop()
             task = loop.create_task(self._handle_datagram(data, client_address))
@@ -228,21 +253,29 @@ class AsyncIOOSCUDPServer:
 
         Use this only in synchronous code (i.e. not from within a coroutine). This returns once the endpoint exists.
         Call ``run_forever()`` on the event loop afterwards to handle messages until its ``stop()`` is called.
+
+        Raises:
+            RuntimeError: If no event loop was passed to ``__init__``.
         """
+        if self._loop is None:
+            raise RuntimeError(
+                "AsyncIOOSCUDPServer.serve() requires an explicit event loop; "
+                "pass loop=... to AsyncIOOSCUDPServer or await create_serve_endpoint() "
+                "inside an async coroutine."
+            )
         self._loop.run_until_complete(self.create_serve_endpoint())
 
-    def create_serve_endpoint(
+    async def create_serve_endpoint(
         self,
-    ) -> Coroutine[
-        Any, Any, tuple[asyncio.transports.BaseTransport, asyncio.DatagramProtocol]
-    ]:
+    ) -> tuple[asyncio.transports.BaseTransport, asyncio.DatagramProtocol]:
         """Creates a datagram endpoint and registers it with event loop as coroutine.
 
         Returns:
             Awaitable coroutine that returns transport and protocol objects
         """
-        return self._loop.create_datagram_endpoint(
-            lambda: self._OSCProtocolFactory(self.dispatcher, self._loop),
+        loop = self._loop if self._loop is not None else asyncio.get_running_loop()
+        return await loop.create_datagram_endpoint(
+            lambda: self._OSCProtocolFactory(self.dispatcher, loop),
             local_addr=self._server_address,
         )
 

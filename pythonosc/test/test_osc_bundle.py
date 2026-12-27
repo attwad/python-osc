@@ -1,7 +1,8 @@
+import struct
 import unittest
 
 from pythonosc import osc_bundle, osc_message
-from pythonosc.parsing import osc_types
+from pythonosc.parsing import ntp, osc_types
 
 _DGRAM_KNOB_ROTATES_BUNDLE = (
     b"#bundle\x00"
@@ -158,11 +159,15 @@ class TestOscBundle(unittest.TestCase):
         current = bundle
         for _ in range(osc_bundle.MAX_BUNDLE_DEPTH - 1):
             self.assertEqual(1, current.num_contents)
-            current = current.content(0)
-            self.assertIsInstance(current, osc_bundle.OscBundle)
+            child = current.content(0)
+            self.assertIsInstance(child, osc_bundle.OscBundle)
+            assert isinstance(child, osc_bundle.OscBundle)
+            current = child
         self.assertEqual(1, current.num_contents)
-        self.assertIsInstance(current.content(0), osc_message.OscMessage)
-        self.assertEqual("/a", current.content(0).address)
+        leaf = current.content(0)
+        self.assertIsInstance(leaf, osc_message.OscMessage)
+        assert isinstance(leaf, osc_message.OscMessage)
+        self.assertEqual("/a", leaf.address)
 
     def test_nested_bundle_exceeding_max_depth_raises_parse_error(self):
         for depth in (osc_bundle.MAX_BUNDLE_DEPTH + 1, 1200):
@@ -181,6 +186,33 @@ class TestOscBundle(unittest.TestCase):
         for dgram in invalid_dgrams:
             with self.subTest(dgram=dgram), self.assertRaises(osc_bundle.ParseError):
                 osc_bundle.OscBundle(dgram)
+
+    def test_timetag_immediately(self):
+        bundle = osc_bundle.OscBundle(_DGRAM_EMPTY_BUNDLE)
+        self.assertEqual(ntp.Timestamp(0, 1), bundle.timetag)
+        self.assertEqual(osc_types.IMMEDIATELY, bundle.timestamp)
+
+    def test_timetag_preserves_exact_64bit_ntp_precision(self):
+        for seconds, fraction in (
+            (1, 0x80000001),  # Relative/uptime NTP clock (e.g. NGIMU) with LSB set
+            (3_900_000_000, 0x12345679),  # Wall-clock NTP with sub-microsecond bits
+        ):
+            with self.subTest(seconds=seconds, fraction=fraction):
+                dgram = b"#bundle\x00" + struct.pack(">II", seconds, fraction)
+                bundle = osc_bundle.OscBundle(dgram)
+                self.assertEqual(ntp.Timestamp(seconds, fraction), bundle.timetag)
+
+    def test_repr(self):
+        empty = osc_bundle.OscBundle(_DGRAM_EMPTY_BUNDLE)
+        self.assertEqual(
+            "OscBundle(timetag=Timestamp(seconds=0, fraction=1), num_contents=0)",
+            repr(empty),
+        )
+        two = osc_bundle.OscBundle(_DGRAM_TWO_MESSAGES_IN_BUNDLE)
+        self.assertEqual(
+            "OscBundle(timetag=Timestamp(seconds=0, fraction=1), num_contents=2)",
+            repr(two),
+        )
 
 
 if __name__ == "__main__":

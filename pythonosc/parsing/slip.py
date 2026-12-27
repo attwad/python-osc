@@ -25,12 +25,18 @@
 
 import re
 
+#: SLIP frame delimiter byte (``0xC0``).
 END = b"\xc0"
+#: SLIP escape byte (``0xDB``).
 ESC = b"\xdb"
+#: SLIP escaped END byte (``0xDC``).
 ESC_END = b"\xdc"
+#: SLIP escaped ESC byte (``0xDD``).
 ESC_ESC = b"\xdd"
+#: Two consecutive SLIP END delimiter bytes (``0xC0 0xC0``).
 END_END = b"\xc0\xc0"
-"""These constants represent the special SLIP bytes"""
+
+_INVALID_ESC_RE = re.compile(ESC + b"[^" + ESC_END + ESC_ESC + b"]")
 
 
 class ProtocolError(ValueError):
@@ -95,8 +101,4 @@ def is_valid(packet: bytes) -> bool:
         :const:`True` if the packet is valid, :const:`False` otherwise
     """
     packet = packet.strip(END)
-    return not (
-        END in packet
-        or packet.endswith(ESC)
-        or re.search(ESC + b"[^" + ESC_END + ESC_ESC + b"]", packet)
-    )
+    return not (END in packet or packet.endswith(ESC) or _INVALID_ESC_RE.search(packet))

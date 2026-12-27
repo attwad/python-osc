@@ -1,9 +1,11 @@
 import fractions
 import numbers
 import unittest
+from datetime import datetime
 from typing import Any
 
-from pythonosc import osc_message_builder
+from pythonosc import osc_message, osc_message_builder
+from pythonosc.parsing import ntp, osc_types
 
 
 class TestOscMessageBuilder(unittest.TestCase):
@@ -17,6 +19,18 @@ class TestOscMessageBuilder(unittest.TestCase):
     def test_no_address_raises(self):
         builder = osc_message_builder.OscMessageBuilder("")
         self.assertRaises(osc_message_builder.BuildError, builder.build)
+
+    def test_address_without_leading_slash_raises(self):
+        for bad_address in (None, "", "no_slash", "a/b", " /leading_space"):
+            with self.subTest(address=bad_address):
+                builder = osc_message_builder.OscMessageBuilder(bad_address)
+                self.assertRaises(osc_message_builder.BuildError, builder.build)
+        self.assertRaises(
+            osc_message_builder.BuildError,
+            osc_message_builder.build_msg,
+            "no_slash",
+            1,
+        )
 
     def test_wrong_param_raise(self):
         builder = osc_message_builder.OscMessageBuilder("")
@@ -37,6 +51,7 @@ class TestOscMessageBuilder(unittest.TestCase):
         builder.add_arg(b"\x01\x02\x03")
         builder.add_arg([1, ["abc"]])
         builder.add_arg(None)
+        builder.add_arg(osc_message_builder.INFINITUM)
         # The same args but with explicit types.
         builder.add_arg(4.0, builder.ARG_TYPE_FLOAT)
         builder.add_arg(2, builder.ARG_TYPE_INT)
@@ -47,10 +62,14 @@ class TestOscMessageBuilder(unittest.TestCase):
         builder.add_arg(b"\x01\x02\x03", builder.ARG_TYPE_BLOB)
         builder.add_arg([1, ["abc"]], [builder.ARG_TYPE_INT, [builder.ARG_TYPE_STRING]])
         builder.add_arg(None, builder.ARG_TYPE_NIL)
+        builder.add_arg(osc_message_builder.INFINITUM, builder.ARG_TYPE_INFINITUM)
         builder.add_arg(4278255360, builder.ARG_TYPE_RGBA)
         builder.add_arg((1, 145, 36, 125), builder.ARG_TYPE_MIDI)
         builder.add_arg(1e-9, builder.ARG_TYPE_DOUBLE)
-        self.assertEqual(len("fihsTFb[i[s]]N") * 2 + 3, len(builder.args))
+        builder.add_arg("sym", builder.ARG_TYPE_SYMBOL)
+        builder.add_arg("x", builder.ARG_TYPE_CHAR)
+        builder.add_arg(ntp.Timestamp(0xDE9C91BF, 65536), builder.ARG_TYPE_TIMETAG)
+        self.assertEqual(len("fihsTFb[i[s]]NI") * 2 + 6, len(builder.args))
         self.assertEqual("/SYNC", builder.address)
         builder.address = "/SEEK"
         msg = builder.build()
@@ -66,9 +85,17 @@ class TestOscMessageBuilder(unittest.TestCase):
                 b"\x01\x02\x03",
                 [1, ["abc"]],
                 None,
+                osc_message_builder.INFINITUM,
             ]
             * 2
-            + [4278255360, (1, 145, 36, 125), 1e-9],
+            + [
+                4278255360,
+                (1, 145, 36, 125),
+                1e-9,
+                "sym",
+                "x",
+                (datetime(2018, 5, 8, 21, 14, 39), 65536),
+            ],
             msg.params,
         )
 
@@ -81,9 +108,36 @@ class TestOscMessageBuilder(unittest.TestCase):
         self.assertSequenceEqual([huge_list], msg.params)
 
     def test_build_wrong_type_raises(self):
+        cases: list[tuple[osc_message_builder.ArgValue, str]] = [
+            (123, osc_message_builder.OscMessageBuilder.ARG_TYPE_STRING),
+            ("not an int", osc_message_builder.OscMessageBuilder.ARG_TYPE_INT),
+            (1.5, osc_message_builder.OscMessageBuilder.ARG_TYPE_INT),
+            ("not an int64", osc_message_builder.OscMessageBuilder.ARG_TYPE_INT64),
+            (1.5, osc_message_builder.OscMessageBuilder.ARG_TYPE_INT64),
+            (
+                "this is not a float",
+                osc_message_builder.OscMessageBuilder.ARG_TYPE_FLOAT,
+            ),
+            (
+                "this is not a double",
+                osc_message_builder.OscMessageBuilder.ARG_TYPE_DOUBLE,
+            ),
+            ("not a blob", osc_message_builder.OscMessageBuilder.ARG_TYPE_BLOB),
+            ("not rgba", osc_message_builder.OscMessageBuilder.ARG_TYPE_RGBA),
+            ("not midi", osc_message_builder.OscMessageBuilder.ARG_TYPE_MIDI),
+            ((1, 2, 3), osc_message_builder.OscMessageBuilder.ARG_TYPE_MIDI),
+        ]
+        for value, arg_type in cases:
+            with self.subTest(value=value, arg_type=arg_type):
+                builder = osc_message_builder.OscMessageBuilder(address="/SYNC")
+                builder.add_arg(value, arg_type)
+                self.assertRaises(osc_message_builder.BuildError, builder.build)
+
+    def test_explicit_float_and_double_accept_int(self):
         builder = osc_message_builder.OscMessageBuilder(address="/SYNC")
-        builder.add_arg("this is not a float", builder.ARG_TYPE_FLOAT)
-        self.assertRaises(osc_message_builder.BuildError, builder.build)
+        builder.add_arg(42, builder.ARG_TYPE_FLOAT)
+        builder.add_arg(42, builder.ARG_TYPE_DOUBLE)
+        self.assertEqual([42.0, 42.0], builder.build().params)
 
     def test_build_float_out_of_range_raises(self):
         for value in (1e40, -1e40):
@@ -128,6 +182,17 @@ class TestOscMessageBuilder(unittest.TestCase):
                 explicit.add_arg(packet, explicit.ARG_TYPE_MIDI)
                 self.assertEqual(msg.dgram, explicit.build().dgram)
                 self.assertEqual(msg.params, [packet])
+
+    def test_midi_packet_out_of_range_raises_instead_of_wrapping(self):
+        for packet in [(1, 2, 3, 300), (256, 0, 0, 0), (-1, 0, 0, 0)]:
+            with self.subTest(packet=packet):
+                inferred = osc_message_builder.OscMessageBuilder("/midi")
+                inferred.add_arg(packet)
+                self.assertRaises(osc_message_builder.BuildError, inferred.build)
+
+                explicit = osc_message_builder.OscMessageBuilder("/midi")
+                explicit.add_arg(packet, explicit.ARG_TYPE_MIDI)
+                self.assertRaises(osc_message_builder.BuildError, explicit.build)
 
     def test_build_msg_midi_packets_in_list(self):
         packets = [(1, 145, 36, 125), (0, 128, 36, 0)]
@@ -208,6 +273,104 @@ class TestOscMessageBuilder(unittest.TestCase):
         builder.add_arg(b"", builder.ARG_TYPE_BLOB)
         msg = builder.build()
         self.assertEqual([b"", b""], msg.params)
+
+    def test_infinitum_and_impulse_building(self):
+        self.assertIs(osc_message_builder.INFINITUM, osc_message_builder.IMPULSE)
+        self.assertIs(osc_message_builder.INFINITUM, osc_message.INFINITUM)
+        self.assertEqual(
+            osc_message_builder.OscMessageBuilder.ARG_TYPE_INFINITUM,
+            osc_message_builder.OscMessageBuilder.ARG_TYPE_IMPULSE,
+        )
+
+        msg = osc_message_builder.build_msg("/bang", osc_message_builder.INFINITUM)
+        self.assertEqual(b"/bang\x00\x00\x00,I\x00\x00", msg.dgram)
+        self.assertEqual([osc_message_builder.INFINITUM], msg.params)
+
+        builder = osc_message_builder.OscMessageBuilder("/bang")
+        builder.add_arg(osc_message_builder.IMPULSE)
+        builder.add_arg(None, builder.ARG_TYPE_IMPULSE)
+        builder.add_arg([osc_message_builder.INFINITUM])
+        built = builder.build()
+        self.assertEqual(b"/bang\x00\x00\x00,II[I]\x00\x00", built.dgram)
+        self.assertEqual(
+            [
+                osc_message_builder.INFINITUM,
+                osc_message_builder.INFINITUM,
+                [osc_message_builder.INFINITUM],
+            ],
+            built.params,
+        )
+
+    def test_char_building_and_validation(self):
+        builder = osc_message_builder.OscMessageBuilder("/c")
+        builder.add_arg("x", builder.ARG_TYPE_CHAR)
+        msg = builder.build()
+        self.assertEqual(b"/c\x00\x00,c\x00\x00\x00\x00\x00x", msg.dgram)
+        self.assertEqual(["x"], msg.params)
+
+        # Single-character strings still infer 's', not 'c'.
+        inferred = osc_message_builder.build_msg("/c", "x")
+        self.assertEqual(b"/c\x00\x00,s\x00\x00x\x00\x00\x00", inferred.dgram)
+
+        for bad_char in ("", "ab", "é", 65):
+            with self.subTest(bad_char=bad_char):
+                bad_builder = osc_message_builder.OscMessageBuilder("/c")
+                bad_builder.add_arg(bad_char, bad_builder.ARG_TYPE_CHAR)
+                with self.assertRaises(osc_message_builder.BuildError) as ctx:
+                    bad_builder.build()
+                self.assertIsInstance(ctx.exception.__cause__, osc_types.BuildError)
+
+    def test_symbol_building_and_validation(self):
+        builder = osc_message_builder.OscMessageBuilder("/s")
+        builder.add_arg("sym", builder.ARG_TYPE_SYMBOL)
+        msg = builder.build()
+        self.assertEqual(b"/s\x00\x00,S\x00\x00sym\x00", msg.dgram)
+        self.assertEqual(["sym"], msg.params)
+
+        bad_builder = osc_message_builder.OscMessageBuilder("/s")
+        bad_builder.add_arg(123, bad_builder.ARG_TYPE_SYMBOL)
+        with self.assertRaises(osc_message_builder.BuildError) as ctx:
+            bad_builder.build()
+        self.assertIsInstance(ctx.exception.__cause__, osc_types.BuildError)
+
+    def test_timetag_building_and_roundtrip(self):
+        expected_dt = (datetime(2018, 5, 8, 21, 14, 39), 65536)
+        ts = ntp.Timestamp(0xDE9C91BF, 65536)
+
+        # Explicit ARG_TYPE_TIMETAG with ntp.Timestamp, (datetime, int), datetime, IMMEDIATELY, float.
+        builder = osc_message_builder.OscMessageBuilder("/t")
+        builder.add_arg(ts, builder.ARG_TYPE_TIMETAG)
+        builder.add_arg(expected_dt, builder.ARG_TYPE_TIMETAG)
+        builder.add_arg(datetime(1970, 1, 1, 0, 0, 0), builder.ARG_TYPE_TIMETAG)
+        builder.add_arg(osc_types.IMMEDIATELY, builder.ARG_TYPE_TIMETAG)
+        builder.add_arg(1569899476.167749, builder.ARG_TYPE_TIMETAG)
+        msg = builder.build()
+        self.assertEqual(
+            [
+                expected_dt,
+                expected_dt,
+                (datetime(1970, 1, 1, 0, 0, 0), 0),
+                (datetime(1900, 1, 1, 0, 0, 0), 1),
+                osc_types.get_timetag(osc_types.write_date(1569899476.167749), 0)[0],
+            ],
+            msg.params,
+        )
+
+        # Inferred timetag via OscMessageBuilder and build_msg round-trips bit-identically.
+        from_ts = osc_message_builder.build_msg("/t", ts)
+        self.assertEqual([expected_dt], from_ts.params)
+        roundtripped = osc_message_builder.build_msg("/t", from_ts.params[0])
+        self.assertEqual(from_ts.dgram, roundtripped.dgram)
+        from_dt = osc_message_builder.build_msg("/t", datetime(2024, 1, 1, 0, 0, 0))
+        self.assertEqual([(datetime(2024, 1, 1, 0, 0, 0), 0)], from_dt.params)
+
+        for bad_tt in ("not-a-timetag", True, ntp.Timestamp(-1, 0)):
+            with self.subTest(bad_tt=bad_tt):
+                bad_builder = osc_message_builder.OscMessageBuilder("/t")
+                bad_builder.add_arg(bad_tt, bad_builder.ARG_TYPE_TIMETAG)
+                with self.assertRaises(osc_message_builder.BuildError) as ctx:
+                    bad_builder.build()
+                self.assertIsInstance(ctx.exception.__cause__, osc_types.BuildError)
 
     def test_inferred_numbers_real_and_integral(self):
         class RealScalar:
@@ -299,12 +462,10 @@ class TestOscMessageBuilder(unittest.TestCase):
                 explicit.add_arg(midi_tuple, explicit.ARG_TYPE_MIDI)
                 self.assertEqual(explicit.build().dgram, expected_midi.dgram)
 
-        midi_list: Any = [IntegralScalar(part) for part in (1, 145, 36, 125)]
         for arg_type, wrapped, plain in (
             ("r", IntegralScalar(0x11223344), 0x11223344),
             ("d", RealScalar(0.1), 0.1),
             ("d", fractions.Fraction(1, 3), 1 / 3),
-            ("m", midi_list, (1, 145, 36, 125)),
         ):
             with self.subTest(arg_type=arg_type, plain=plain):
                 builder = osc_message_builder.OscMessageBuilder("/explicit")
@@ -320,6 +481,18 @@ class TestOscMessageBuilder(unittest.TestCase):
             with self.subTest(arg_type=arg_type, value=value):
                 builder = osc_message_builder.OscMessageBuilder("/overflow")
                 builder.add_arg(value, arg_type)
+                with self.assertRaises(osc_message_builder.BuildError):
+                    builder.build()
+
+        invalid_midi: tuple[Any, ...] = (
+            (True, False, True, False),
+            (IntegralScalar(1), IntegralScalar(145), True, IntegralScalar(125)),
+            (IntegralScalar(1), IntegralScalar(145), IntegralScalar(256), 125),
+        )
+        for value in invalid_midi:
+            with self.subTest(value=value):
+                builder = osc_message_builder.OscMessageBuilder("/midi")
+                builder.add_arg(value, builder.ARG_TYPE_MIDI)
                 with self.assertRaises(osc_message_builder.BuildError):
                     builder.build()
 

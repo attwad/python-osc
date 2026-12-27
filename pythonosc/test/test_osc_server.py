@@ -7,6 +7,7 @@ import warnings
 
 from pythonosc import (
     dispatcher,
+    osc_bundle,
     osc_bundle_builder,
     osc_message,
     osc_message_builder,
@@ -29,6 +30,30 @@ class TestOscServer(unittest.TestCase):
             osc_server._is_valid_request((b"/address/1/2/3,foobar", mock_sock))
         )
         self.assertFalse(osc_server._is_valid_request((b"", mock_sock)))
+
+    def test_build_reply_dgram(self):
+        msg = osc_message_builder.build_msg("/msg", [1, "a"])
+        self.assertEqual(osc_server._build_reply_dgram(msg), msg.dgram)
+
+        bundle_builder = osc_bundle_builder.OscBundleBuilder(
+            osc_bundle_builder.IMMEDIATELY
+        )
+        bundle_builder.add_content(msg)
+        bundle = bundle_builder.build()
+        self.assertEqual(osc_server._build_reply_dgram(bundle), bundle.dgram)
+
+        self.assertEqual(
+            osc_server._build_reply_dgram(("/msg", 1, "a")),
+            msg.dgram,
+        )
+        self.assertEqual(
+            osc_server._build_reply_dgram("/ping"),
+            osc_message_builder.build_msg("/ping", []).dgram,
+        )
+        with self.assertRaises(ValueError):
+            osc_server._build_reply_dgram(())
+        with self.assertRaises(TypeError):
+            osc_server._build_reply_dgram(123)
 
 
 class TestUDPHandler(unittest.TestCase):
@@ -142,6 +167,32 @@ class TestUDPHandler(unittest.TestCase):
         reply = osc_message.OscMessage(mock_sock.sendto.call_args.args[0])
         self.assertEqual(reply.params, [(1, 2, 3, 4)])
 
+    def test_response_osc_message(self):
+        reply_msg = osc_message_builder.build_msg("/reply", [42, "ok"])
+        self.dispatcher.map("/SYNC", lambda address: reply_msg)
+        mock_sock = unittest.mock.Mock()
+        osc_server._UDPHandler(
+            (_SIMPLE_MSG_NO_PARAMS, mock_sock), self.client_address, self.server
+        )
+        mock_sock.sendto.assert_called_once_with(reply_msg.dgram, self.client_address)
+
+    def test_response_osc_bundle(self):
+        bundle_builder = osc_bundle_builder.OscBundleBuilder(
+            osc_bundle_builder.IMMEDIATELY
+        )
+        bundle_builder.add_content(osc_message_builder.build_msg("/a", [1]))
+        reply_bundle = bundle_builder.build()
+        self.dispatcher.map("/SYNC", lambda address: reply_bundle)
+        mock_sock = unittest.mock.Mock()
+        osc_server._UDPHandler(
+            (_SIMPLE_MSG_NO_PARAMS, mock_sock), self.client_address, self.server
+        )
+        mock_sock.sendto.assert_called_once_with(
+            reply_bundle.dgram, self.client_address
+        )
+        parsed = osc_bundle.OscBundle(mock_sock.sendto.call_args.args[0])
+        self.assertEqual(parsed.num_contents, 1)
+
 
 class TestOscUdpServer(unittest.TestCase):
     @unittest.mock.patch("socket.socket")
@@ -196,6 +247,15 @@ class TestOscUdpServer(unittest.TestCase):
             mock_getaddrinfo.return_value = [(socket.AF_INET6, None, None, None, None)]
             server = osc_server.OSCUDPServer(("::1", 0), dispatcher)
             self.assertEqual(server.address_family, socket.AF_INET6)
+
+    @unittest.mock.patch("socket.socket")
+    def test_init_empty_host_preserves_af_inet(self, mock_socket_ctor):
+        disp = unittest.mock.Mock()
+        with unittest.mock.patch("socket.getaddrinfo") as mock_getaddrinfo:
+            mock_getaddrinfo.return_value = [(socket.AF_INET6, None, None, None, None)]
+            server = osc_server.OSCUDPServer(("", 0), disp)
+            self.assertEqual(server.address_family, socket.AF_INET)
+            mock_getaddrinfo.assert_not_called()
 
 
 class TestAsyncIOOSCUDPServer(unittest.IsolatedAsyncioTestCase):
@@ -377,6 +437,59 @@ class TestAsyncIOOSCUDPServer(unittest.IsolatedAsyncioTestCase):
         reply = osc_message.OscMessage(transport.sendto.call_args.args[0])
         self.assertEqual(reply.params, [1, 2, 3, 4])
 
+    async def test_reply_osc_message_and_bundle(self):
+        reply_msg = osc_message_builder.build_msg("/reply-msg", [99])
+        bundle_builder = osc_bundle_builder.OscBundleBuilder(
+            osc_bundle_builder.IMMEDIATELY
+        )
+        bundle_builder.add_content(reply_msg)
+        reply_bundle = bundle_builder.build()
+
+        disp = dispatcher.Dispatcher()
+        disp.map("/msg", lambda address: reply_msg)
+        disp.map("/bundle", lambda address: reply_bundle)
+
+        protocol = osc_server.AsyncIOOSCUDPServer._OSCProtocolFactory(disp)
+        transport = unittest.mock.Mock(spec=asyncio.DatagramTransport)
+        transport.is_closing.return_value = False
+        protocol.connection_made(transport)
+
+        client_address = ("127.0.0.1", 9000)
+        protocol.datagram_received(
+            osc_message_builder.build_msg("/msg").dgram, client_address
+        )
+        await asyncio.gather(*list(protocol._tasks))
+        transport.sendto.assert_called_once_with(reply_msg.dgram, client_address)
+
+        transport.sendto.reset_mock()
+        protocol.datagram_received(
+            osc_message_builder.build_msg("/bundle").dgram, client_address
+        )
+        await asyncio.gather(*list(protocol._tasks))
+        transport.sendto.assert_called_once_with(reply_bundle.dgram, client_address)
+
+    async def test_invalid_datagram_does_not_create_task(self):
+        disp = dispatcher.Dispatcher()
+        handler = unittest.mock.Mock()
+        disp.set_default_handler(handler)
+
+        loop = asyncio.get_running_loop()
+        protocol = osc_server.AsyncIOOSCUDPServer._OSCProtocolFactory(disp, loop)
+        transport = unittest.mock.Mock(spec=asyncio.DatagramTransport)
+        transport.is_closing.return_value = False
+        protocol.connection_made(transport)
+
+        with unittest.mock.patch.object(
+            loop, "create_task", wraps=loop.create_task
+        ) as mock_create_task:
+            for invalid in (b"", b"not-an-osc-packet", b"#bundleX"):
+                protocol.datagram_received(invalid, ("127.0.0.1", 9000))
+
+            mock_create_task.assert_not_called()
+
+        self.assertEqual(len(protocol._tasks), 0)
+        handler.assert_not_called()
+
     async def test_closing_transport_skips_reply_sendto(self):
         disp = dispatcher.Dispatcher()
         entered = asyncio.Event()
@@ -445,6 +558,86 @@ class TestAsyncIOOSCUDPServer(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0)
         self.assertEqual(received, [("/wired", 123)])
         protocol.connection_lost(None)
+
+
+class TestAsyncIOOSCUDPServerLoopOptions(unittest.TestCase):
+    def test_optional_loop_inside_asyncio_run(self):
+        disp = dispatcher.Dispatcher()
+        received = []
+
+        async def main():
+            done = asyncio.Event()
+
+            async def async_handler(address, value):
+                received.append((address, value))
+                done.set()
+
+            disp.map("/auto-loop", async_handler)
+
+            server = osc_server.AsyncIOOSCUDPServer(("127.0.0.1", 0), disp)
+            running_loop = asyncio.get_running_loop()
+            mock_transport = unittest.mock.Mock(spec=asyncio.DatagramTransport)
+            mock_transport.is_closing.return_value = False
+
+            async def fake_create_datagram_endpoint(protocol_factory, local_addr=None):
+                self.assertEqual(local_addr, ("127.0.0.1", 0))
+                proto = protocol_factory()
+                proto.connection_made(mock_transport)
+                return mock_transport, proto
+
+            with unittest.mock.patch.object(
+                running_loop,
+                "create_datagram_endpoint",
+                side_effect=fake_create_datagram_endpoint,
+            ):
+                transport, protocol = await server.create_serve_endpoint()
+
+            self.assertIs(transport, mock_transport)
+            assert isinstance(
+                protocol, osc_server.AsyncIOOSCUDPServer._OSCProtocolFactory
+            )
+            self.assertIs(protocol._loop, running_loop)
+            protocol.datagram_received(
+                osc_message_builder.build_msg("/auto-loop", [7]).dgram,
+                ("127.0.0.1", 9999),
+            )
+            await asyncio.wait_for(done.wait(), timeout=2.0)
+            await asyncio.gather(*list(protocol._tasks))
+            protocol.connection_lost(None)
+
+        asyncio.run(main())
+        self.assertEqual(received, [("/auto-loop", 7)])
+
+    def test_serve_without_loop_raises_runtime_error(self):
+        disp = dispatcher.Dispatcher()
+        server = osc_server.AsyncIOOSCUDPServer(("127.0.0.1", 0), disp)
+
+        with self.assertRaisesRegex(RuntimeError, "explicit event loop"):
+            server.serve()
+
+    def test_serve_with_explicit_loop(self):
+        disp = dispatcher.Dispatcher()
+        loop = asyncio.new_event_loop()
+        try:
+            server = osc_server.AsyncIOOSCUDPServer(("127.0.0.1", 0), disp, loop)
+            mock_transport = unittest.mock.Mock(spec=asyncio.DatagramTransport)
+
+            async def fake_create_datagram_endpoint(protocol_factory, local_addr=None):
+                self.assertEqual(local_addr, ("127.0.0.1", 0))
+                proto = protocol_factory()
+                self.assertIs(proto._loop, loop)
+                return mock_transport, proto
+
+            with unittest.mock.patch.object(
+                loop,
+                "create_datagram_endpoint",
+                side_effect=fake_create_datagram_endpoint,
+            ) as mock_create:
+                server.serve()
+
+            mock_create.assert_called_once()
+        finally:
+            loop.close()
 
 
 if __name__ == "__main__":

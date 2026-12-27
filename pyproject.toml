@@ -4,9 +4,9 @@ build-backend = "uv_build"
 
 [project]
 name = "python-osc"
-version = "2.0.1"
+version = "2.2.0"
 description = "Open Sound Control server and client implementations in pure Python"
-readme = "README.rst"
+readme = "README.md"
 requires-python = ">=3.11"
 license = { file = "LICENSE.txt" }
 authors = [
@@ -30,6 +30,8 @@ dependencies = []
 
 [project.urls]
 Repository = "https://github.com/attwad/python-osc"
+Documentation = "https://python-osc.readthedocs.io/"
+Changelog = "https://github.com/attwad/python-osc/releases"
 
 [dependency-groups]
 dev = [
@@ -55,26 +57,21 @@ target-version = "py311"
 select = ["E4", "E7", "E9", "F", "B", "I", "UP", "RUF", "SIM"]
 
 [tool.mypy]
-# Would be great to turn this on, however there's too many cases it would break
-# right now.
-# disallow_any_generics = true
-
+disallow_any_generics = true
 disallow_subclassing_any = true
 
-# Allow functions _without_ type annotations, but require that annotations be
-# complete (possibly including the `Any` type) where they are present.
+# Require complete type annotations on library code (see overrides below),
+# while keeping tests and example scripts flexible.
 disallow_incomplete_defs = true
 check_untyped_defs = true
 disallow_untyped_decorators = true
 
 no_implicit_optional = true
-# strict_optional = true
 
 warn_redundant_casts = true
 warn_unused_ignores = true
 show_error_codes = true
-# Would be great to turn this on eventually
-# warn_return_any = true
+warn_return_any = true
 warn_unreachable = true
 
 # implicit_reexport = False
@@ -84,3 +81,11 @@ scripts_are_modules = true
 warn_unused_configs = true
 
 enable_error_code = "ignore-without-code"
+
+[[tool.mypy.overrides]]
+module = ["pythonosc", "pythonosc.*"]
+disallow_untyped_defs = true
+
+[[tool.mypy.overrides]]
+module = ["pythonosc.test.*"]
+disallow_untyped_defs = false

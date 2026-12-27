@@ -2,33 +2,37 @@
 
 Use like this:
 
-dispatcher = dispatcher.Dispatcher()
-# This will print all parameters to stdout.
-dispatcher.map("/bpm", print)
-server = ForkingOSCTCPServer((ip, port), dispatcher)
-server.serve_forever()
+.. code-block:: python
 
-or run the server on its own thread:
-server = ForkingOSCTCPServer((ip, port), dispatcher)
-server_thread = threading.Thread(target=server.serve_forever)
-server_thread.start()
-...
-server.shutdown()
+    dispatcher = Dispatcher()
+    # This will print all parameters to stdout.
+    dispatcher.map("/bpm", print)
+    server = ForkingOSCTCPServer((ip, port), dispatcher)
+    server.serve_forever()
 
+Or run the server on its own thread:
 
-Those servers are using the standard socketserver from the standard library:
-http://docs.python.org/library/socketserver.html
+.. code-block:: python
 
+    server = ForkingOSCTCPServer((ip, port), dispatcher)
+    server_thread = threading.Thread(target=server.serve_forever)
+    server_thread.start()
+    ...
+    server.shutdown()
 
-Alternatively, the AsyncOSCTCPServer server can be integrated with an
-asyncio event loop:
+Those servers are using the standard ``socketserver`` from the standard library:
+https://docs.python.org/library/socketserver.html
 
-async def main():
-    async with AsyncOSCTCPServer(ip, port, dispatcher) as server:
-        await server.start()  # Serves until the task is cancelled
+Alternatively, :class:`AsyncOSCTCPServer` can be integrated with an
+``asyncio`` event loop:
 
-asyncio.run(main())
+.. code-block:: python
 
+    async def main():
+        async with AsyncOSCTCPServer(ip, port, dispatcher) as server:
+            await server.start()  # Serves until the task is cancelled
+
+    asyncio.run(main())
 """
 
 import asyncio
@@ -38,9 +42,11 @@ import socket
 import socketserver
 import sys
 from contextlib import suppress
+from types import TracebackType
+from typing import Self
 
-from pythonosc import osc_message_builder
 from pythonosc.dispatcher import Dispatcher
+from pythonosc.osc_server import _build_reply_dgram
 from pythonosc.parsing import slip
 from pythonosc.parsing.framing import (
     BINARY_LENGTH_FRAMING,
@@ -81,9 +87,23 @@ class TCPHandler(socketserver.BaseRequestHandler):
     def handle(self) -> None:
         assert isinstance(self.server, OSCTCPServer)
 
-        parser = FramingParser(self.server.framing)
+        parser = FramingParser(
+            self.server.framing, max_buffer_size=self.server.max_buffer_size
+        )
 
-        while chunk := self.request.recv(16384):
+        while True:
+            try:
+                chunk = self.request.recv(16384)
+            except (ConnectionResetError, BrokenPipeError) as exc:
+                logger.debug(
+                    "TCP connection from %s closed abruptly during recv: %s",
+                    self.client_address,
+                    exc,
+                )
+                return
+            if not chunk:
+                return
+
             try:
                 packets = parser.feed(chunk)
             except (slip.ProtocolError, ValueError) as exc:
@@ -99,11 +119,16 @@ class TCPHandler(socketserver.BaseRequestHandler):
                     p, self.client_address
                 )
                 for r in resp:
-                    if not isinstance(r, tuple):
-                        r = [r]
-                    # A list, as build_msg() takes a tuple of 4 bytes for a MIDI packet.
-                    msg = osc_message_builder.build_msg(r[0], list(r[1:]))
-                    self.request.sendall(self.server.framing.encode(msg.dgram))
+                    framed = self.server.framing.encode(_build_reply_dgram(r))
+                    try:
+                        self.request.sendall(framed)
+                    except (ConnectionResetError, BrokenPipeError) as exc:
+                        logger.debug(
+                            "TCP connection from %s closed abruptly during send: %s",
+                            self.client_address,
+                            exc,
+                        )
+                        return
 
 
 class OSCTCPServer(socketserver.TCPServer):
@@ -111,6 +136,7 @@ class OSCTCPServer(socketserver.TCPServer):
 
     dispatcher: Dispatcher
     framing: Framing
+    max_buffer_size: int
 
     def __init__(
         self,
@@ -118,14 +144,30 @@ class OSCTCPServer(socketserver.TCPServer):
         dispatcher: Dispatcher,
         mode: str = MODE_1_1,
         family: socket.AddressFamily | None = None,
-    ):
+        bind_and_activate: bool = True,
+        timeout: float | None = None,
+        max_buffer_size: int = 1048576,
+    ) -> None:
+        """Initialize
+
+        Args:
+            server_address: IP and port of server
+            dispatcher: Dispatcher this server will use
+            mode: OSC framing mode ("1.0" for length-prefixed, "1.1" for SLIP)
+            family: ``socket.AF_INET`` or ``socket.AF_INET6``. If ``None``, inferred from
+                ``server_address`` when a non-empty host string is provided.
+            bind_and_activate: Defines if the server has to start on call of constructor (default: ``True``)
+            timeout: Default timeout in seconds for socket operations
+            max_buffer_size: Maximum size in bytes of the framing buffer (default: ``1048576``)
+        """
         self.request_queue_size = 300
         self.dispatcher = dispatcher
         self.framing = get_framing(mode)
+        self.max_buffer_size = max_buffer_size
 
         if family is not None:
             self.address_family = family
-        elif isinstance(server_address[0], str):
+        elif isinstance(server_address[0], str) and server_address[0] != "":
             # Try to infer address family from server_address
             try:
                 infos = socket.getaddrinfo(
@@ -140,7 +182,8 @@ class OSCTCPServer(socketserver.TCPServer):
                 # Fallback to default if resolution fails
                 pass
 
-        super().__init__(server_address, TCPHandler)
+        super().__init__(server_address, TCPHandler, bind_and_activate)
+        self.timeout = timeout
 
 
 class BlockingOSCTCPServer(OSCTCPServer):
@@ -183,23 +226,31 @@ class AsyncOSCTCPServer:
         port: int,
         dispatcher: Dispatcher,
         mode: str = MODE_1_1,
+        max_buffer_size: int = 1048576,
     ) -> None:
         """
         :param server_address: IP address or hostname to bind to
         :param port: TCP port number to bind to
         :param dispatcher: a pythonosc.dispatcher.Dispatcher
         :param mode: OSC framing mode ("1.0" for length-prefixed, "1.1" for SLIP)
+        :param max_buffer_size: Maximum size in bytes of the framing buffer (default: 1048576)
         """
         self._port = port
         self._server_address = server_address
         self.dispatcher = dispatcher
         self.framing = get_framing(mode)
+        self.max_buffer_size = max_buffer_size
         self._server: asyncio.Server | None = None
 
-    async def __aenter__(self):
+    async def __aenter__(self) -> Self:
         return self
 
-    async def __aexit__(self, exc_type, exc_val, exc_tb):
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> None:
         await self.stop()
 
     async def start(self) -> None:
@@ -236,13 +287,30 @@ class AsyncOSCTCPServer:
     async def _handle(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
-        parser = FramingParser(self.framing)
-        client_address = ("", 0)
-        sock = writer.transport.get_extra_info("socket")
-        if sock is not None:
-            client_address = sock.getpeername()
+        parser = FramingParser(self.framing, max_buffer_size=self.max_buffer_size)
+        client_address: tuple[str, int] = ("", 0)
+        peername = writer.get_extra_info("peername")
+        if (
+            isinstance(peername, tuple)
+            and len(peername) >= 2
+            and isinstance(peername[0], str)
+            and isinstance(peername[1], int)
+        ):
+            client_address = (peername[0], peername[1])
 
-        while chunk := await reader.read(16384):
+        while True:
+            try:
+                chunk = await reader.read(16384)
+            except (ConnectionResetError, BrokenPipeError) as exc:
+                logger.debug(
+                    "Async TCP connection from %s closed abruptly during read: %s",
+                    client_address,
+                    exc,
+                )
+                return
+            if not chunk:
+                return
+
             try:
                 packets = parser.feed(chunk)
             except (slip.ProtocolError, ValueError) as exc:
@@ -258,9 +326,14 @@ class AsyncOSCTCPServer:
                     p, client_address
                 )
                 for r in result:
-                    if not isinstance(r, tuple):
-                        r = [r]
-                    # A list, as build_msg() takes a tuple of 4 bytes for a MIDI packet.
-                    msg = osc_message_builder.build_msg(r[0], list(r[1:]))
-                    writer.write(self.framing.encode(msg.dgram))
-                    await writer.drain()
+                    framed = self.framing.encode(_build_reply_dgram(r))
+                    try:
+                        writer.write(framed)
+                        await writer.drain()
+                    except (ConnectionResetError, BrokenPipeError) as exc:
+                        logger.debug(
+                            "Async TCP connection from %s closed abruptly during drain: %s",
+                            client_address,
+                            exc,
+                        )
+                        return

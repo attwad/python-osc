@@ -1,10 +1,16 @@
 """Representation of an OSC message in a pythonesque way."""
 
-import logging
 from collections.abc import Iterator
 from typing import Any
 
 from pythonosc.parsing import osc_types
+
+#: Sentinel representing an OSC 1.0/1.1 Infinitum / Impulse (``I``) argument.
+INFINITUM = osc_types.INFINITUM
+#: Alias for :data:`INFINITUM` (OSC 1.1 refers to the ``I`` tag as Impulse).
+IMPULSE = osc_types.IMPULSE
+#: Maximum allowed nesting depth for OSC arrays.
+MAX_ARRAY_DEPTH = 64
 
 
 class ParseError(Exception):
@@ -21,15 +27,30 @@ class OscMessage:
     def __init__(self, dgram: bytes) -> None:
         self._dgram = dgram
         self._parameters: list[Any] = []
+        self._type_tag = ""
         self._parse_datagram()
 
-    def __str__(self):
-        return f"{self.address} {' '.join(str(p) for p in self.params)}"
+    def __str__(self) -> str:
+        if not self._parameters:
+            return self.address
+        return f"{self.address} {' '.join(str(p) for p in self._parameters)}"
+
+    def __repr__(self) -> str:
+        return (
+            f"{type(self).__name__}("
+            f"address={self._address_regexp!r}, "
+            f"type_tag={self._type_tag!r}, "
+            f"params={self._parameters!r})"
+        )
 
     def _parse_datagram(self) -> None:
         try:
             self._address_regexp, index = osc_types.get_string(self._dgram, 0)
-            if not self._dgram[index:]:
+            if not self._address_regexp.startswith("/"):
+                raise ParseError(
+                    f"OSC Address Pattern must start with '/', got: {self._address_regexp!r}"
+                )
+            if index >= len(self._dgram):
                 # No params is legit, just return now.
                 return
 
@@ -40,6 +61,7 @@ class OscMessage:
                     f"OSC Type Tag String must start with a comma, got: {type_tag}"
                 )
 
+            self._type_tag = type_tag
             type_tag = type_tag[1:]
 
             params: list[Any] = []
@@ -73,7 +95,13 @@ class OscMessage:
                     val = False
                 elif param == "N":  # Nil.
                     val = None
+                elif param == "I":  # Infinitum / Impulse.
+                    val = osc_types.INFINITUM
                 elif param == "[":  # Array start.
+                    if len(param_stack) > MAX_ARRAY_DEPTH:
+                        raise ParseError(
+                            f"Array nesting depth exceeds maximum of {MAX_ARRAY_DEPTH}"
+                        )
                     array: list[Any] = []
                     param_stack[-1].append(array)
                     param_stack.append(array)
@@ -83,10 +111,8 @@ class OscMessage:
                             f"Unexpected closing bracket in type tag: {type_tag}"
                         )
                     param_stack.pop()
-                # TODO: Support more exotic types as described in the specification.
                 else:
-                    logging.warning(f"Unhandled parameter type: {param}")
-                    continue
+                    raise ParseError(f"Unrecognized OSC type tag: {param!r}")
                 if param not in "[]":
                     param_stack[-1].append(val)
             if len(param_stack) != 1:
@@ -99,6 +125,11 @@ class OscMessage:
     def address(self) -> str:
         """Returns the OSC address regular expression."""
         return self._address_regexp
+
+    @property
+    def type_tag(self) -> str:
+        """Returns the parsed OSC type tag string (e.g. ``",ifs"``), or ``""`` if omitted."""
+        return self._type_tag
 
     @staticmethod
     def dgram_is_message(dgram: bytes) -> bool:

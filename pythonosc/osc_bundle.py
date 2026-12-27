@@ -1,11 +1,11 @@
 import logging
 from collections.abc import Iterator
-from typing import Any
 
 from pythonosc import osc_message
-from pythonosc.parsing import osc_types
+from pythonosc.parsing import ntp, osc_types
 
 _BUNDLE_PREFIX = b"#bundle\x00"
+#: Maximum allowed nesting depth for recursive OSC bundles.
 MAX_BUNDLE_DEPTH = 64
 
 
@@ -38,11 +38,20 @@ class OscBundle:
         self._dgram = dgram
         index = len(_BUNDLE_PREFIX)
         try:
+            raw_timetag, _ = osc_types.get_uint64(self._dgram, index)
+            self._timetag = ntp.parse_timestamp(raw_timetag)
             self._timestamp, index = osc_types.get_date(self._dgram, index)
         except osc_types.ParseError as pe:
             raise ParseError(f"Could not get the date from the datagram: {pe}") from pe
         # Get the contents as a list of OscBundle and OscMessage.
         self._contents = self._parse_contents(index, _depth)
+
+    def __repr__(self) -> str:
+        return (
+            f"{type(self).__name__}("
+            f"timetag={self._timetag!r}, "
+            f"num_contents={len(self._contents)})"
+        )
 
     def _parse_contents(
         self, index: int, _depth: int = 0
@@ -54,7 +63,7 @@ class OscBundle:
             # The size is an int32 representing the number of 8-bit bytes in the
             # contents, and will always be a multiple of 4. The contents are either
             # an OSC Message or an OSC Bundle.
-            while self._dgram[index:]:
+            while index < len(self._dgram):
                 # Get the sub content size.
                 content_size, index = osc_types.get_int(self._dgram, index)
                 if content_size <= 0 or content_size % 4:
@@ -90,8 +99,18 @@ class OscBundle:
         return self._timestamp
 
     @property
+    def timetag(self) -> ntp.Timestamp:
+        """Returns the 64-bit NTP timetag ``(seconds, fraction)`` of this bundle.
+
+        Per the OSC 1.0 specification, ``seconds`` is the 32-bit unsigned count
+        since January 1, 1900 UTC and ``fraction`` is the 32-bit fractional
+        second. ``Timestamp(0, 1)`` represents OSC "immediately".
+        """
+        return self._timetag
+
+    @property
     def num_contents(self) -> int:
-        """Shortcut for len(*bundle) returning the number of elements."""
+        """Shortcut for ``len(list(bundle))`` returning the number of elements."""
         return len(self._contents)
 
     @property
@@ -104,10 +123,10 @@ class OscBundle:
         """Returns the datagram from which this bundle was built."""
         return self._dgram
 
-    def content(self, index: int) -> Any:
+    def content(self, index: int) -> "OscBundle | osc_message.OscMessage":
         """Returns the bundle's content 0-indexed."""
         return self._contents[index]
 
-    def __iter__(self) -> Iterator[Any]:
+    def __iter__(self) -> Iterator["OscBundle | osc_message.OscMessage"]:
         """Returns an iterator over the bundle's content."""
         return iter(self._contents)
