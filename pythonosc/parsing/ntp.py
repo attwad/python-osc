@@ -46,6 +46,8 @@ def ntp_to_system_time(timestamp: bytes) -> float:
 
 def system_time_to_ntp(seconds: float) -> bytes:
     """Convert a system time in seconds to NTP timestamp."""
+    if isinstance(seconds, bool):
+        raise NtpError(f"Wrong argument value passed: {seconds!r}")
     try:
         whole_seconds, fractional_seconds = divmod(seconds, 1)
         ntp_seconds = int(whole_seconds) + _NTP_DELTA

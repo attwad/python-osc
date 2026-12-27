@@ -88,6 +88,8 @@ class TestOscBundleBuilder(unittest.TestCase):
             ntp.Timestamp(cast(Any, 1.0), 0),
             ntp.Timestamp(0, cast(Any, 0.5)),
             ntp.Timestamp(cast(Any, "0"), 0),
+            True,
+            False,
         ]
         for invalid in invalid_timestamps:
             with (

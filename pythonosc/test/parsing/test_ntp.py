@@ -30,6 +30,8 @@ class TestNTP(unittest.TestCase):
             10**400,
             "not a timestamp",
             None,
+            True,
+            False,
         ]
         for value in invalid_timestamps:
             with self.subTest(value=value), self.assertRaises(ntp.NtpError):

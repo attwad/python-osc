@@ -535,6 +535,8 @@ def write_date(system_time: int | float | ntp.Timestamp) -> bytes:
             )
         return struct.pack(">II", seconds, fraction)
 
+    if isinstance(system_time, bool):
+        raise BuildError(f"Wrong argument value passed: {system_time!r}")
     if system_time == IMMEDIATELY:
         return ntp.IMMEDIATELY
 
