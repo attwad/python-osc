@@ -2,6 +2,7 @@
 
 import unittest
 from datetime import datetime
+from typing import cast
 
 from pythonosc.parsing import ntp, osc_types
 
@@ -48,6 +49,38 @@ class TestString(unittest.TestCase):
 
     def test_get_string_raises_when_datagram_too_short(self):
         self.assertRaises(osc_types.ParseError, osc_types.get_string, b"abc\x00", 1)
+
+    def test_get_string_raises_without_null_after_start_index(self):
+        self.assertRaises(
+            osc_types.ParseError, osc_types.get_string, b"\x00\x00\x00\x00abcd", 4
+        )
+        self.assertRaises(osc_types.ParseError, osc_types.get_string, b"abc\x00", 8)
+
+    def test_get_string_accepts_bytearray(self):
+        self.assertEqual(
+            ("ABC", 8),
+            # get_string is typed for bytes; a bytearray is what a socket buffer often is
+            osc_types.get_string(cast(bytes, bytearray(b"skipABC\x00tail")), 4),
+        )
+
+    def test_get_string_raises_on_non_bytes_types(self):
+        for dgram in (
+            [65, 0, 0, 0],
+            (65, 0, 0, 0),
+            memoryview(b"A\x00\x00\x00"),
+            "A\x00\x00\x00",
+            None,
+        ):
+            with self.subTest(dgram=dgram):
+                self.assertRaises(osc_types.ParseError, osc_types.get_string, dgram, 0)
+
+    def test_get_string_long(self):
+        value = "x" * 54321
+        encoded = osc_types.write_string(value)
+        self.assertEqual(
+            (value, 4 + len(encoded)),
+            osc_types.get_string(b"skip" + encoded + b"tail", 4),
+        )
 
     def test_get_string_raises_on_wrong_start_index_negative(self):
         self.assertRaises(osc_types.ParseError, osc_types.get_string, b"abc\x00", -1)
