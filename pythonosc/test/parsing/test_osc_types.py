@@ -173,6 +173,42 @@ class TestMidi(unittest.TestCase):
         dgram = b"\x00" * 3
         self.assertRaises(osc_types.ParseError, osc_types.get_midi, dgram, 2)
 
+    def test_write_midi_boundary_values(self):
+        self.assertEqual(b"\x00\x00\x00\x00", osc_types.write_midi((0, 0, 0, 0)))
+        self.assertEqual(
+            b"\xff\xff\xff\xff", osc_types.write_midi((255, 255, 255, 255))
+        )
+
+    def test_write_midi_rejects_non_sized_and_wrong_length(self):
+        cases = [None, 123, (), (1, 2, 3), (1, 2, 3, 4, 5)]
+        for case in cases:
+            with self.subTest(case=case):
+                self.assertRaises(osc_types.BuildError, osc_types.write_midi, case)
+
+    def test_write_midi_rejects_out_of_range_bytes(self):
+        # Each element is one byte; values outside 0..255 must not wrap
+        # around silently (e.g. 300 -> 44, 256 -> 0, -1 -> 255).
+        cases = [
+            (256, 0, 0, 0),
+            (0, 0, 0, 300),
+            (-1, 0, 0, 0),
+            (0, 0, 0, -1),
+        ]
+        for case in cases:
+            with self.subTest(case=case):
+                self.assertRaises(osc_types.BuildError, osc_types.write_midi, case)
+
+    def test_write_midi_rejects_non_integer_bytes(self):
+        cases = [
+            (1.5, 0, 0, 0),
+            ("a", "b", "c", "d"),
+            (True, False, True, False),
+            (None, 0, 0, 0),
+        ]
+        for case in cases:
+            with self.subTest(case=case):
+                self.assertRaises(osc_types.BuildError, osc_types.write_midi, case)
+
 
 class TestDate(unittest.TestCase):
     def test_get_timetag(self):

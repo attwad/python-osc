@@ -126,6 +126,17 @@ class TestOscMessageBuilder(unittest.TestCase):
                 self.assertEqual(msg.dgram, explicit.build().dgram)
                 self.assertEqual(msg.params, [packet])
 
+    def test_midi_packet_out_of_range_raises_instead_of_wrapping(self):
+        for packet in [(1, 2, 3, 300), (256, 0, 0, 0), (-1, 0, 0, 0)]:
+            with self.subTest(packet=packet):
+                inferred = osc_message_builder.OscMessageBuilder("/midi")
+                inferred.add_arg(packet)
+                self.assertRaises(osc_message_builder.BuildError, inferred.build)
+
+                explicit = osc_message_builder.OscMessageBuilder("/midi")
+                explicit.add_arg(packet, explicit.ARG_TYPE_MIDI)
+                self.assertRaises(osc_message_builder.BuildError, explicit.build)
+
     def test_build_msg_midi_packets_in_list(self):
         packets = [(1, 145, 36, 125), (0, 128, 36, 0)]
         msg = osc_message_builder.build_msg("/midi", packets)
