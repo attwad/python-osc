@@ -130,6 +130,16 @@ server.serve()  # Create datagram endpoint and return
 loop.run_forever()
 ```
 
+## Handler Replies
+
+Handlers on both UDP and TCP servers (synchronous and asynchronous) can return
+reply payloads to send back to the client:
+
+- An OSC address `str` (sent as a message with no arguments),
+- A `(address, *args)` `tuple` (built into an OSC message), or
+- A pre-built {class}`~pythonosc.osc_message.OscMessage` or
+  {class}`~pythonosc.osc_bundle.OscBundle` (sent as-is).
+
 ## TCP Servers
 
 TCP server equivalents are provided in {mod}`pythonosc.osc_tcp_server`
@@ -137,8 +147,9 @@ TCP server equivalents are provided in {mod}`pythonosc.osc_tcp_server`
 {class}`~pythonosc.osc_tcp_server.ThreadingOSCTCPServer`,
 {class}`~pythonosc.osc_tcp_server.ForkingOSCTCPServer` on POSIX platforms, and
 {class}`~pythonosc.osc_tcp_server.AsyncOSCTCPServer`). They default to OSC 1.1
-SLIP framing (`mode="1.1"`) and also support OSC 1.0 length-prefixed framing
-(`mode="1.0"`):
+SLIP framing (`mode="1.1"`), also support OSC 1.0 length-prefixed framing
+(`mode="1.0"`), and accept `max_buffer_size` (default 1 MiB) to bound buffered
+stream data:
 
 ```python
 import asyncio

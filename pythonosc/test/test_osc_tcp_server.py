@@ -1,11 +1,15 @@
+import socket
 import struct
 import unittest
 import unittest.mock as mock
 
-from pytest import mark, raises
-
-from pythonosc import dispatcher, osc_tcp_server
-from pythonosc.parsing.framing import BINARY_LENGTH_FRAMING, SLIP_FRAMING, Framing
+from pythonosc import (
+    dispatcher,
+    osc_bundle_builder,
+    osc_message_builder,
+    osc_tcp_server,
+)
+from pythonosc.parsing.framing import BINARY_LENGTH_FRAMING, SLIP_FRAMING
 from pythonosc.parsing.slip import END
 
 _SIMPLE_PARAM_INT_MSG = b"/SYNC\x00\x00\x00,i\x00\x00\x00\x00\x00\x04"
@@ -24,19 +28,17 @@ LEN_SIMPLE_MSG_NO_PARAMS = struct.pack("!I", len(_SIMPLE_MSG_NO_PARAMS))
 _SIMPLE_MSG_NO_PARAMS_1_1 = END + _SIMPLE_MSG_NO_PARAMS + END
 
 
-class TestGetFraming:
-    @mark.parametrize(
-        ["mode", "framing"],
-        [
+class TestGetFraming(unittest.TestCase):
+    def test_ok(self) -> None:
+        for mode, framing in (
             (osc_tcp_server.MODE_1_0, BINARY_LENGTH_FRAMING),
             (osc_tcp_server.MODE_1_1, SLIP_FRAMING),
-        ],
-    )
-    def test_ok(self, mode: str, framing: Framing) -> None:
-        assert osc_tcp_server.get_framing(mode) is framing
+        ):
+            with self.subTest(mode=mode):
+                self.assertIs(osc_tcp_server.get_framing(mode), framing)
 
     def test_unknown(self) -> None:
-        with raises(ValueError, match=r"Unsupported OSC mode: test"):
+        with self.assertRaisesRegex(ValueError, r"Unsupported OSC mode: test"):
             osc_tcp_server.get_framing("test")
 
 
@@ -49,6 +51,7 @@ class TestTCP_1_1_Handler(unittest.TestCase):
             spec=osc_tcp_server.BlockingOSCTCPServer,
             dispatcher=self.dispatcher,
             framing=SLIP_FRAMING,
+            max_buffer_size=1048576,
         )
         self.client_address = ("127.0.0.1", 8080)
         self.mock_meth = unittest.mock.MagicMock()
@@ -166,6 +169,70 @@ class TestTCP_1_1_Handler(unittest.TestCase):
         self.assertEqual(mock_sock.recv.call_count, 1)
         self.assertTrue(any("framing error" in m for m in logs.output))
 
+    def test_custom_max_buffer_size(self):
+        self.server.max_buffer_size = 16
+        self.dispatcher.map("/SYNC", self.mock_meth)
+        mock_sock = mock.Mock()
+        mock_sock.recv = mock.Mock(
+            side_effect=[b"a" * 17, _SIMPLE_MSG_NO_PARAMS_1_1, b""]
+        )
+        with self.assertLogs(osc_tcp_server.logger, level="WARNING") as logs:
+            osc_tcp_server.TCPHandler(mock_sock, self.client_address, self.server)
+        self.assertFalse(self.mock_meth.called)
+        self.assertEqual(mock_sock.recv.call_count, 1)
+        self.assertTrue(any("framing error" in m for m in logs.output))
+
+    def test_response_osc_message_and_bundle(self):
+        reply_msg = osc_message_builder.build_msg("/reply", [7, "hi"])
+        bundle_builder = osc_bundle_builder.OscBundleBuilder(
+            osc_bundle_builder.IMMEDIATELY
+        )
+        bundle_builder.add_content(reply_msg)
+        reply_bundle = bundle_builder.build()
+
+        for reply in (reply_msg, reply_bundle):
+            with self.subTest(reply=type(reply).__name__):
+                disp = dispatcher.Dispatcher()
+                disp.map("/SYNC", lambda address, r=reply: r)
+                self.server.dispatcher = disp
+                mock_sock = mock.Mock()
+                mock_sock.recv.side_effect = [_SIMPLE_MSG_NO_PARAMS_1_1, b""]
+                osc_tcp_server.TCPHandler(mock_sock, self.client_address, self.server)
+                mock_sock.sendall.assert_called_once_with(
+                    SLIP_FRAMING.encode(reply.dgram)
+                )
+
+    def test_recv_abrupt_disconnect_closes_cleanly(self):
+        self.dispatcher.map("/SYNC", self.mock_meth)
+        for exc_cls in (ConnectionResetError, BrokenPipeError):
+            with self.subTest(exc=exc_cls.__name__):
+                mock_sock = mock.Mock()
+                mock_sock.recv.side_effect = exc_cls("peer closed")
+                with self.assertLogs(osc_tcp_server.logger, level="DEBUG") as logs:
+                    osc_tcp_server.TCPHandler(
+                        mock_sock, self.client_address, self.server
+                    )
+                self.assertFalse(self.mock_meth.called)
+                self.assertTrue(any("closed abruptly" in m for m in logs.output))
+
+    def test_sendall_abrupt_disconnect_closes_cleanly(self):
+        self.dispatcher.map("/SYNC", lambda address: "/reply")
+        for exc_cls in (ConnectionResetError, BrokenPipeError):
+            with self.subTest(exc=exc_cls.__name__):
+                mock_sock = mock.Mock()
+                mock_sock.recv.side_effect = [
+                    _SIMPLE_MSG_NO_PARAMS_1_1,
+                    _SIMPLE_MSG_NO_PARAMS_1_1,
+                    b"",
+                ]
+                mock_sock.sendall.side_effect = exc_cls("peer closed")
+                with self.assertLogs(osc_tcp_server.logger, level="DEBUG") as logs:
+                    osc_tcp_server.TCPHandler(
+                        mock_sock, self.client_address, self.server
+                    )
+                self.assertEqual(mock_sock.recv.call_count, 1)
+                self.assertTrue(any("closed abruptly" in m for m in logs.output))
+
 
 class TestTCP_1_0_Handler(unittest.TestCase):
     def setUp(self):
@@ -176,6 +243,7 @@ class TestTCP_1_0_Handler(unittest.TestCase):
             spec=osc_tcp_server.BlockingOSCTCPServer,
             dispatcher=self.dispatcher,
             framing=BINARY_LENGTH_FRAMING,
+            max_buffer_size=1048576,
         )
         self.client_address = ("127.0.0.1", 8080)
         self.mock_meth = unittest.mock.MagicMock()
@@ -298,6 +366,70 @@ class TestTCP_1_0_Handler(unittest.TestCase):
         self.assertEqual(mock_sock.recv.call_count, 1)
         self.assertTrue(any("framing error" in m for m in logs.output))
 
+    def test_response_osc_message_and_bundle(self):
+        reply_msg = osc_message_builder.build_msg("/reply", [7])
+        bundle_builder = osc_bundle_builder.OscBundleBuilder(
+            osc_bundle_builder.IMMEDIATELY
+        )
+        bundle_builder.add_content(reply_msg)
+        reply_bundle = bundle_builder.build()
+
+        for reply in (reply_msg, reply_bundle):
+            with self.subTest(reply=type(reply).__name__):
+                disp = dispatcher.Dispatcher()
+                disp.map("/SYNC", lambda address, r=reply: r)
+                self.server.dispatcher = disp
+                mock_sock = mock.Mock()
+                mock_sock.recv.side_effect = [
+                    LEN_SIMPLE_MSG_NO_PARAMS,
+                    _SIMPLE_MSG_NO_PARAMS,
+                    b"",
+                ]
+                osc_tcp_server.TCPHandler(mock_sock, self.client_address, self.server)
+                mock_sock.sendall.assert_called_once_with(
+                    BINARY_LENGTH_FRAMING.encode(reply.dgram)
+                )
+
+
+class TestOSCTCPServer(unittest.TestCase):
+    @mock.patch("socket.socket")
+    def test_init_empty_host_preserves_af_inet(self, mock_socket_ctor):
+        disp = dispatcher.Dispatcher()
+        with mock.patch("socket.getaddrinfo") as mock_getaddrinfo:
+            mock_getaddrinfo.return_value = [(socket.AF_INET6, None, None, None, None)]
+            server = osc_tcp_server.OSCTCPServer(("", 0), disp)
+            self.assertEqual(server.address_family, socket.AF_INET)
+            mock_getaddrinfo.assert_not_called()
+
+    @mock.patch("socket.socket")
+    def test_init_family_inference_ipv6(self, mock_socket_ctor):
+        disp = dispatcher.Dispatcher()
+        with mock.patch("socket.getaddrinfo") as mock_getaddrinfo:
+            mock_getaddrinfo.return_value = [(socket.AF_INET6, None, None, None, None)]
+            server = osc_tcp_server.OSCTCPServer(("::1", 0), disp)
+            self.assertEqual(server.address_family, socket.AF_INET6)
+
+    @mock.patch("socket.socket")
+    def test_init_bind_and_activate_timeout_and_max_buffer_size(self, mock_socket_ctor):
+        disp = dispatcher.Dispatcher()
+        with (
+            mock.patch.object(osc_tcp_server.OSCTCPServer, "server_bind") as mock_bind,
+            mock.patch.object(
+                osc_tcp_server.OSCTCPServer, "server_activate"
+            ) as mock_activate,
+        ):
+            server = osc_tcp_server.OSCTCPServer(
+                ("127.0.0.1", 0),
+                disp,
+                bind_and_activate=False,
+                timeout=5.0,
+                max_buffer_size=4096,
+            )
+            mock_bind.assert_not_called()
+            mock_activate.assert_not_called()
+            self.assertEqual(server.timeout, 5.0)
+            self.assertEqual(server.max_buffer_size, 4096)
+
 
 class TestAsync1_1Handler(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
@@ -305,6 +437,7 @@ class TestAsync1_1Handler(unittest.IsolatedAsyncioTestCase):
         self.dispatcher = dispatcher.Dispatcher()
         self.client_address = ("127.0.0.1", 8080)
         self.mock_writer = mock.Mock()
+        self.mock_writer.get_extra_info = mock.Mock(return_value=self.client_address)
         self.mock_writer.close = mock.Mock()
         self.mock_writer.write = mock.Mock()
         self.mock_writer.write_eof = mock.Mock()
@@ -487,6 +620,122 @@ class TestAsync1_1Handler(unittest.IsolatedAsyncioTestCase):
     async def test_stop_before_start(self) -> None:
         self.assertIsNone(self.server._server)
         await self.server.stop()
+
+    async def test_peername_none_falls_back_to_empty_address(self):
+        received_addrs = []
+        self.dispatcher.map(
+            "/SYNC",
+            lambda client_addr, address: received_addrs.append(client_addr),
+            needs_reply_address=True,
+        )
+        self.mock_writer.get_extra_info.return_value = None
+        self.mock_reader.read.side_effect = [_SIMPLE_MSG_NO_PARAMS_1_1, b""]
+
+        await self.server.handle(self.mock_reader, self.mock_writer)
+
+        self.mock_writer.get_extra_info.assert_called_once_with("peername")
+        self.assertEqual(received_addrs, [("", 0)])
+
+    async def test_peername_ipv6_four_tuple_normalized(self):
+        received_addrs = []
+        self.dispatcher.map(
+            "/SYNC",
+            lambda client_addr, address: received_addrs.append(client_addr),
+            needs_reply_address=True,
+        )
+        self.mock_writer.get_extra_info.return_value = ("::1", 54321, 0, 0)
+        self.mock_reader.read.side_effect = [_SIMPLE_MSG_NO_PARAMS_1_1, b""]
+
+        await self.server.handle(self.mock_reader, self.mock_writer)
+
+        self.assertEqual(received_addrs, [("::1", 54321)])
+
+    async def test_peername_unexpected_falls_back_to_empty_address(self):
+        received_addrs = []
+        self.dispatcher.map(
+            "/SYNC",
+            lambda client_addr, address: received_addrs.append(client_addr),
+            needs_reply_address=True,
+        )
+        self.mock_writer.get_extra_info.return_value = "/tmp/unix.sock"
+        self.mock_reader.read.side_effect = [_SIMPLE_MSG_NO_PARAMS_1_1, b""]
+
+        await self.server.handle(self.mock_reader, self.mock_writer)
+
+        self.assertEqual(received_addrs, [("", 0)])
+
+    async def test_read_abrupt_disconnect_closes_cleanly(self):
+        self.dispatcher.map("/SYNC", self.mock_meth)
+        for exc_cls in (ConnectionResetError, BrokenPipeError):
+            with self.subTest(exc=exc_cls.__name__):
+                self.mock_writer.close.reset_mock()
+                self.mock_writer.wait_closed.reset_mock()
+                self.mock_reader.read.side_effect = exc_cls("peer reset")
+                with self.assertLogs(osc_tcp_server.logger, level="DEBUG") as logs:
+                    await self.server.handle(self.mock_reader, self.mock_writer)
+                self.assertFalse(self.mock_meth.called)
+                self.mock_writer.close.assert_called_once()
+                self.mock_writer.wait_closed.assert_awaited_once()
+                self.assertTrue(any("closed abruptly" in m for m in logs.output))
+
+    async def test_drain_abrupt_disconnect_closes_cleanly(self):
+        self.dispatcher.map("/SYNC", lambda address: "/reply")
+        for exc_cls in (ConnectionResetError, BrokenPipeError):
+            with self.subTest(exc=exc_cls.__name__):
+                self.mock_writer.close.reset_mock()
+                self.mock_writer.wait_closed.reset_mock()
+                self.mock_reader.read.reset_mock()
+                self.mock_reader.read.side_effect = [
+                    _SIMPLE_MSG_NO_PARAMS_1_1,
+                    _SIMPLE_MSG_NO_PARAMS_1_1,
+                    b"",
+                ]
+                self.mock_writer.drain.side_effect = exc_cls("broken pipe")
+                with self.assertLogs(osc_tcp_server.logger, level="DEBUG") as logs:
+                    await self.server.handle(self.mock_reader, self.mock_writer)
+                self.assertEqual(self.mock_reader.read.call_count, 1)
+                self.mock_writer.close.assert_called_once()
+                self.mock_writer.wait_closed.assert_awaited_once()
+                self.assertTrue(any("closed abruptly" in m for m in logs.output))
+
+    async def test_response_osc_message_and_bundle(self):
+        reply_msg = osc_message_builder.build_msg("/reply", [10, "async"])
+        bundle_builder = osc_bundle_builder.OscBundleBuilder(
+            osc_bundle_builder.IMMEDIATELY
+        )
+        bundle_builder.add_content(reply_msg)
+        reply_bundle = bundle_builder.build()
+
+        for reply in (reply_msg, reply_bundle):
+            with self.subTest(reply=type(reply).__name__):
+                disp = dispatcher.Dispatcher()
+                disp.map("/SYNC", lambda address, r=reply: r)
+                server = osc_tcp_server.AsyncOSCTCPServer("127.0.0.1", 8008, disp)
+                self.mock_writer.write.reset_mock()
+                self.mock_reader.read.side_effect = [_SIMPLE_MSG_NO_PARAMS_1_1, b""]
+                await server.handle(self.mock_reader, self.mock_writer)
+                self.mock_writer.write.assert_called_once_with(
+                    SLIP_FRAMING.encode(reply.dgram)
+                )
+
+    async def test_custom_max_buffer_size(self):
+        self.dispatcher.map("/SYNC", self.mock_meth)
+        server = osc_tcp_server.AsyncOSCTCPServer(
+            "127.0.0.1", 8008, self.dispatcher, max_buffer_size=16
+        )
+        self.assertEqual(server.max_buffer_size, 16)
+        self.mock_reader.read.side_effect = [
+            b"a" * 17,
+            _SIMPLE_MSG_NO_PARAMS_1_1,
+            b"",
+        ]
+        with self.assertLogs(osc_tcp_server.logger, level="WARNING") as logs:
+            await server.handle(self.mock_reader, self.mock_writer)
+        self.assertFalse(self.mock_meth.called)
+        self.assertEqual(self.mock_reader.read.call_count, 1)
+        self.mock_writer.close.assert_called_once()
+        self.mock_writer.wait_closed.assert_awaited_once()
+        self.assertTrue(any("framing error" in m for m in logs.output))
 
 
 if __name__ == "__main__":
