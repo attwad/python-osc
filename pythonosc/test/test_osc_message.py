@@ -119,12 +119,52 @@ class TestOscMessage(unittest.TestCase):
     def test_raises_on_empty_datargram(self):
         self.assertRaises(osc_message.ParseError, osc_message.OscMessage, b"")
 
-    def test_ignores_unknown_param(self):
-        msg = osc_message.OscMessage(_DGRAM_UNKNOWN_PARAM_TYPE)
-        self.assertEqual("/SYNC", msg.address)
+    def test_raises_on_unknown_param_type(self):
+        cases = [
+            _DGRAM_UNKNOWN_PARAM_TYPE,
+            b"/SYNC\x00\x00\x00,fxi\x00\x00\x00\x00?\x00\x00\x00\x00\x00\x00\x01",
+            b"/SYNC\x00\x00\x00,[x]\x00",
+        ]
+        for dgram in cases:
+            with self.subTest(dgram=dgram):
+                self.assertRaises(osc_message.ParseError, osc_message.OscMessage, dgram)
+
+    def test_infinitum_param(self):
+        msg = osc_message.OscMessage(b"/bang\x00\x00\x00,I\x00\x00")
+        self.assertEqual("/bang", msg.address)
         self.assertEqual(1, len(msg.params))
-        self.assertTrue(isinstance(msg.params[0], float))
-        self.assertAlmostEqual(0.5, msg.params[0])
+        self.assertIs(osc_message.INFINITUM, msg.params[0])
+        self.assertIs(osc_message.IMPULSE, msg.params[0])
+        self.assertEqual("/bang INFINITUM", str(msg))
+
+        # 0-byte payload must not shift subsequent argument offsets.
+        mixed = osc_message.OscMessage(
+            b"/mix\x00\x00\x00\x00"
+            b",iI[I]s\x00"
+            b"\x00\x00\x00*"  # 42
+            b"ok\x00\x00"
+        )
+        self.assertEqual(
+            [42, osc_message.INFINITUM, [osc_message.INFINITUM], "ok"], mixed.params
+        )
+
+    def test_raises_on_address_without_leading_slash(self):
+        cases = [
+            b"SYNC\x00\x00\x00\x00",
+            b"SYNC\x00\x00\x00\x00,\x00\x00\x00",
+            b"SYNC\x00\x00\x00\x00,i\x00\x00\x00\x00\x00\x01",
+            b"\x00\x00\x00\x00",
+            b"\x00\x00\x00\x00,\x00\x00\x00",
+            b"a/b\x00,\x00\x00\x00",
+        ]
+        for dgram in cases:
+            with self.subTest(dgram=dgram):
+                self.assertRaises(osc_message.ParseError, osc_message.OscMessage, dgram)
+
+    def test_root_slash_address_is_valid(self):
+        msg = osc_message.OscMessage(b"/\x00\x00\x00")
+        self.assertEqual("/", msg.address)
+        self.assertEqual([], msg.params)
 
     def test_char_and_symbol_params(self):
         msg = osc_message.OscMessage(_DGRAM_CHAR_AND_SYMBOL_PARAMS)

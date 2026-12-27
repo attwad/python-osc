@@ -1,13 +1,38 @@
 """Functions to get OSC types from datagrams and vice versa"""
 
+import enum
 import struct
-from datetime import datetime, timedelta
-from typing import cast
+from datetime import UTC, datetime, timedelta
+from typing import Final, cast
 
 from pythonosc.parsing import ntp
 
 #: Type alias for a 4-byte OSC MIDI packet ``(port_id, status, data1, data2)``.
 MidiPacket = tuple[int, int, int, int]
+
+
+class InfinitumType(enum.Enum):
+    """Singleton type for the OSC 1.0/1.1 Infinitum / Impulse (``I``) argument."""
+
+    INFINITUM = "INFINITUM"
+
+    def __repr__(self) -> str:
+        return "INFINITUM"
+
+    def __str__(self) -> str:
+        return "INFINITUM"
+
+
+#: Sentinel representing an OSC 1.0/1.1 Infinitum / Impulse (``I``) argument.
+INFINITUM: Final[InfinitumType] = InfinitumType.INFINITUM
+#: Alias for :data:`INFINITUM` (OSC 1.1 refers to the ``I`` tag as Impulse).
+IMPULSE: Final[InfinitumType] = INFINITUM
+
+#: Accepted input types for :func:`write_timetag`.
+TimetagValue = ntp.Timestamp | tuple[datetime, int] | datetime | int | float
+
+_NTP_EPOCH_DATETIME = datetime.combine(ntp._NTP_EPOCH, datetime.min.time())
+_UINT32_MAX = (1 << 32) - 1
 
 
 class ParseError(Exception):
@@ -134,6 +159,22 @@ def get_int(dgram: bytes, start_index: int) -> tuple[int, int]:
         raise ParseError(f"Could not parse datagram {e}") from e
 
 
+def write_char(val: str) -> bytes:
+    """Returns the datagram for the given ASCII character parameter value.
+
+    An OSC ``c`` argument is a single ASCII character encoded in the lowest
+    byte of a 32-bit big-endian integer.
+
+    Raises:
+        BuildError: If ``val`` is not a single ASCII character (``0 <= ord(val) <= 127``).
+    """
+    if not isinstance(val, str) or len(val) != 1 or not 0 <= ord(val) <= 127:
+        raise BuildError(
+            f"OSC char must be a single ASCII character (0..127), got {val!r}"
+        )
+    return struct.pack(">I", ord(val))
+
+
 def get_char(dgram: bytes, start_index: int) -> tuple[str, int]:
     """Get an ASCII character, sent as 32 bits, from the datagram.
 
@@ -218,6 +259,58 @@ def get_uint64(dgram: bytes, start_index: int) -> tuple[int, int]:
         )
     except (struct.error, TypeError) as e:
         raise ParseError(f"Could not parse datagram {e}") from e
+
+
+def write_timetag(val: TimetagValue) -> bytes:
+    """Returns the 64-bit OSC timetag datagram for the given value.
+
+    Accepts:
+      - :class:`~pythonosc.parsing.ntp.Timestamp` ``(seconds, fraction)``
+      - A ``(datetime, fraction)`` tuple as returned by :func:`get_timetag`
+      - A :class:`datetime.datetime` (naive values are treated as UTC;
+        timezone-aware values are converted to UTC)
+      - A Unix timestamp ``int`` or ``float`` (or :data:`IMMEDIATELY`),
+        delegating to :func:`write_date`
+
+    Raises:
+        BuildError: If ``val`` cannot be encoded as a 64-bit NTP timetag.
+    """
+    if isinstance(val, bool):
+        raise BuildError(f"Wrong argument value passed: {val!r}")
+    if isinstance(val, ntp.Timestamp):
+        return write_date(val)
+    if isinstance(val, tuple):
+        if (
+            len(val) != 2
+            or not isinstance(val[0], datetime)
+            or isinstance(val[1], bool)
+            or not isinstance(val[1], int)
+        ):
+            raise BuildError(f"Timetag tuple must be (datetime, int), got {val!r}")
+        dt, fraction = val
+        if dt.tzinfo is not None:
+            dt = dt.astimezone(UTC).replace(tzinfo=None)
+        if dt.microsecond != 0:
+            raise BuildError(
+                "Timetag (datetime, fraction) tuple must not have non-zero "
+                "datetime microseconds; pass sub-second precision in fraction"
+            )
+        delta = dt - _NTP_EPOCH_DATETIME
+        seconds = delta.days * 86400 + delta.seconds
+        if not 0 <= seconds <= _UINT32_MAX or not 0 <= fraction <= _UINT32_MAX:
+            raise BuildError(f"Timetag value out of 64-bit NTP range: {val!r}")
+        return struct.pack(">II", seconds, fraction)
+    if isinstance(val, datetime):
+        dt = val.astimezone(UTC).replace(tzinfo=None) if val.tzinfo is not None else val
+        delta = dt - _NTP_EPOCH_DATETIME
+        seconds = delta.days * 86400 + delta.seconds
+        fraction = (delta.microseconds * (1 << 32)) // 1_000_000
+        if not 0 <= seconds <= _UINT32_MAX:
+            raise BuildError(f"Timetag datetime out of NTP range: {val!r}")
+        return struct.pack(">II", seconds, fraction)
+    if isinstance(val, (int, float)):
+        return write_date(val)
+    raise BuildError(f"Wrong argument value passed: {val!r}")
 
 
 def get_timetag(dgram: bytes, start_index: int) -> tuple[tuple[datetime, int], int]:
