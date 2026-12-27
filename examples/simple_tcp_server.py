@@ -5,6 +5,7 @@ received packets.
 """
 
 import argparse
+import contextlib
 import logging
 import math
 from zlib import crc32
@@ -18,10 +19,8 @@ def print_volume_handler(unused_addr, args, volume):
 
 
 def print_compute_handler(unused_addr, args, volume):
-    try:
+    with contextlib.suppress(ValueError):
         print(f"[{args[0]}] ~ {args[1](volume)}")
-    except ValueError:
-        pass
 
 
 if __name__ == "__main__":

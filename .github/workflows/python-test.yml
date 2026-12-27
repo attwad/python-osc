@@ -7,6 +7,10 @@ permissions: read-all
 
 on: [push, pull_request]
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -30,7 +34,24 @@ jobs:
     - name: Check with mypy
       run: uv run mypy pythonosc examples
     - name: Test with pytest
-      run: uv run pytest
+      run: uv run pytest --cov=pythonosc --cov-report=term-missing
+
+  windows:
+    runs-on: windows-latest
+    steps:
+    - uses: actions/checkout@v6
+    - name: Set up uv
+      uses: astral-sh/setup-uv@v7
+      with:
+        python-version: '3.13'
+    - name: Install dependencies
+      run: uv sync --group dev
+    - name: Lint with ruff
+      run: uv run ruff check .
+    - name: Check with mypy
+      run: uv run mypy pythonosc examples
+    - name: Test with pytest
+      run: uv run pytest --cov=pythonosc --cov-report=term-missing
 
   lint:
     runs-on: ubuntu-latest

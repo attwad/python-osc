@@ -39,7 +39,7 @@ class UDPClient:
         for addr in socket.getaddrinfo(
             address, port, type=socket.SOCK_DGRAM, family=family
         ):
-            af, socktype, protocol, canonname, sa = addr
+            af, socktype, _protocol, _canonname, _sa = addr
 
             try:
                 sock = socket.socket(af, socktype)

@@ -34,12 +34,12 @@ async def init_main():
     )
     args = parser.parse_args()
 
-    async with AsyncOSCTCPServer(
-        args.ip, args.port, dispatcher, mode=args.mode
-    ) as server:
-        async with asyncio.TaskGroup() as tg:
-            tg.create_task(server.start())
-            tg.create_task(loop())
+    async with (
+        AsyncOSCTCPServer(args.ip, args.port, dispatcher, mode=args.mode) as server,
+        asyncio.TaskGroup() as tg,
+    ):
+        tg.create_task(server.start())
+        tg.create_task(loop())
 
 
 if __name__ == "__main__":

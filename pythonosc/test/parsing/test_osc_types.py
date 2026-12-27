@@ -320,9 +320,11 @@ class TestBlob(unittest.TestCase):
             b"\x00\x00\x00\x03abc",
         ]
         for encoded in cases:
-            with self.subTest(encoded=encoded):
-                with self.assertRaises(osc_types.ParseError):
-                    osc_types.get_blob(b"skip" + encoded, 4)
+            with (
+                self.subTest(encoded=encoded),
+                self.assertRaises(osc_types.ParseError),
+            ):
+                osc_types.get_blob(b"skip" + encoded, 4)
 
     def test_get_blob_raises_on_wrong_dgram(self):
         cases = [b"", True, b"\x00\x00\x00\x08"]
@@ -440,9 +442,11 @@ class TestNegativeStartIndex(unittest.TestCase):
 
         for getter, dgram in getters:
             for start_index in (-1, -4, -8, -16):
-                with self.subTest(getter=getter.__name__, start_index=start_index):
-                    with self.assertRaises(osc_types.ParseError):
-                        getter(dgram, start_index)
+                with (
+                    self.subTest(getter=getter.__name__, start_index=start_index),
+                    self.assertRaises(osc_types.ParseError),
+                ):
+                    getter(dgram, start_index)
 
 
 if __name__ == "__main__":
