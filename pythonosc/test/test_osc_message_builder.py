@@ -260,9 +260,11 @@ class TestOscMessageBuilder(unittest.TestCase):
             fractions.Fraction(10**400, 1),
         )
         for overflow_val in overflow_values:
-            with self.subTest(overflow_val=overflow_val):
-                with self.assertRaises(osc_message_builder.BuildError):
-                    osc_message_builder.build_msg("/overflow", overflow_val)
+            with (
+                self.subTest(overflow_val=overflow_val),
+                self.assertRaises(osc_message_builder.BuildError),
+            ):
+                osc_message_builder.build_msg("/overflow", overflow_val)
 
         for int_val in (-(2**31) - 1, -(2**31), 42, 2**31 - 1, 2**31):
             with self.subTest(int_val=int_val):
@@ -296,6 +298,30 @@ class TestOscMessageBuilder(unittest.TestCase):
                 explicit = osc_message_builder.OscMessageBuilder("/midi")
                 explicit.add_arg(midi_tuple, explicit.ARG_TYPE_MIDI)
                 self.assertEqual(explicit.build().dgram, expected_midi.dgram)
+
+        midi_list: Any = [IntegralScalar(part) for part in (1, 145, 36, 125)]
+        for arg_type, wrapped, plain in (
+            ("r", IntegralScalar(0x11223344), 0x11223344),
+            ("d", RealScalar(0.1), 0.1),
+            ("d", fractions.Fraction(1, 3), 1 / 3),
+            ("m", midi_list, (1, 145, 36, 125)),
+        ):
+            with self.subTest(arg_type=arg_type, plain=plain):
+                builder = osc_message_builder.OscMessageBuilder("/explicit")
+                builder.add_arg(wrapped, arg_type)
+                self.assertEqual(builder.build().params, [plain])
+
+        too_large: tuple[tuple[str, Any], ...] = (
+            ("d", fractions.Fraction(10**400, 1)),
+            ("h", IntegralScalar(2**63)),
+            ("r", IntegralScalar(2**32)),
+        )
+        for arg_type, value in too_large:
+            with self.subTest(arg_type=arg_type, value=value):
+                builder = osc_message_builder.OscMessageBuilder("/overflow")
+                builder.add_arg(value, arg_type)
+                with self.assertRaises(osc_message_builder.BuildError):
+                    builder.build()
 
         unpacked_ints: Any = (
             IntegralScalar(0),

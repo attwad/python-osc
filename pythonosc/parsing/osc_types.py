@@ -298,7 +298,7 @@ def write_double(val: float) -> bytes:
     """
     try:
         return struct.pack(">d", val)
-    except struct.error as e:
+    except (struct.error, OverflowError) as e:
         raise BuildError(f"Wrong argument value passed: {e}") from e
 
 

@@ -220,7 +220,7 @@ class OscMessageBuilder:
                             int(part) if isinstance(part, numbers.Integral) else part
                             for part in value
                         )
-                        if isinstance(value, tuple)
+                        if isinstance(value, (tuple, list))
                         else value
                     )
                     dgram += osc_types.write_midi(midi_value)  # type: ignore[arg-type]
@@ -246,8 +246,8 @@ def _is_midi_packet(value: Any) -> bool:
         isinstance(value, tuple)
         and len(value) == 4
         and all(
-            isinstance(part, numbers.Integral)
-            and not isinstance(part, bool)
+            not isinstance(part, bool)
+            and isinstance(part, numbers.Integral)
             and 0 <= int(part) <= 255
             for part in value
         )
