@@ -74,7 +74,9 @@ with SimpleUDPClient(ip, port) as client:
 ### Simple TCP Client
 
 TCP clients default to OSC 1.1 SLIP framing (`mode="1.1"`). Pass `mode="1.0"`
-to interoperate with OSC 1.0 length-prefixed servers:
+to interoperate with OSC 1.0 length-prefixed servers. Incoming stream buffering
+is bounded by `max_buffer_size` (default 1 MiB), and `receive()` enforces
+`timeout` as a total deadline across partial reads:
 
 ```python
 from pythonosc.tcp_client import SimpleTCPClient
