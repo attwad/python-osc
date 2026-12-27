@@ -3,7 +3,7 @@
 import enum
 import struct
 from datetime import UTC, datetime, timedelta
-from typing import Final, cast
+from typing import Final
 
 from pythonosc.parsing import ntp
 
@@ -149,12 +149,10 @@ def get_int(dgram: bytes, start_index: int) -> tuple[int, int]:
     try:
         if start_index < 0:
             raise ParseError("start_index < 0")
-        if len(dgram[start_index:]) < _INT_DGRAM_LEN:
+        if len(dgram) - start_index < _INT_DGRAM_LEN:
             raise ParseError("Datagram is too short")
-        return (
-            struct.unpack(">i", dgram[start_index : start_index + _INT_DGRAM_LEN])[0],
-            start_index + _INT_DGRAM_LEN,
-        )
+        val: int = struct.unpack_from(">i", dgram, start_index)[0]
+        return val, start_index + _INT_DGRAM_LEN
     except (struct.error, TypeError) as e:
         raise ParseError(f"Could not parse datagram {e}") from e
 
@@ -223,12 +221,10 @@ def get_int64(dgram: bytes, start_index: int) -> tuple[int, int]:
     try:
         if start_index < 0:
             raise ParseError("start_index < 0")
-        if len(dgram[start_index:]) < _INT64_DGRAM_LEN:
+        if len(dgram) - start_index < _INT64_DGRAM_LEN:
             raise ParseError("Datagram is too short")
-        return (
-            struct.unpack(">q", dgram[start_index : start_index + _INT64_DGRAM_LEN])[0],
-            start_index + _INT64_DGRAM_LEN,
-        )
+        val: int = struct.unpack_from(">q", dgram, start_index)[0]
+        return val, start_index + _INT64_DGRAM_LEN
     except (struct.error, TypeError) as e:
         raise ParseError(f"Could not parse datagram {e}") from e
 
@@ -249,14 +245,10 @@ def get_uint64(dgram: bytes, start_index: int) -> tuple[int, int]:
     try:
         if start_index < 0:
             raise ParseError("start_index < 0")
-        if len(dgram[start_index:]) < _UINT64_DGRAM_LEN:
+        if len(dgram) - start_index < _UINT64_DGRAM_LEN:
             raise ParseError("Datagram is too short")
-        return (
-            struct.unpack(">Q", dgram[start_index : start_index + _UINT64_DGRAM_LEN])[
-                0
-            ],
-            start_index + _UINT64_DGRAM_LEN,
-        )
+        val: int = struct.unpack_from(">Q", dgram, start_index)[0]
+        return val, start_index + _UINT64_DGRAM_LEN
     except (struct.error, TypeError) as e:
         raise ParseError(f"Could not parse datagram {e}") from e
 
@@ -330,15 +322,14 @@ def get_timetag(dgram: bytes, start_index: int) -> tuple[tuple[datetime, int], i
     try:
         if start_index < 0:
             raise ParseError("start_index < 0")
-        if len(dgram[start_index:]) < _TIMETAG_DGRAM_LEN:
+        if len(dgram) - start_index < _TIMETAG_DGRAM_LEN:
             raise ParseError("Datagram is too short")
 
-        timetag, _ = get_uint64(dgram, start_index)
-        seconds, fraction = ntp.parse_timestamp(timetag)
+        seconds: int
+        fraction: int
+        seconds, fraction = struct.unpack_from(">II", dgram, start_index)
 
-        utc = datetime.combine(ntp._NTP_EPOCH, datetime.min.time()) + timedelta(
-            seconds=seconds
-        )
+        utc = _NTP_EPOCH_DATETIME + timedelta(seconds=seconds)
 
         return (utc, fraction), start_index + _TIMETAG_DGRAM_LEN
     except (struct.error, TypeError) as e:
@@ -417,14 +408,10 @@ def get_double(dgram: bytes, start_index: int) -> tuple[float, int]:
     try:
         if start_index < 0:
             raise ParseError("start_index < 0")
-        if len(dgram[start_index:]) < _DOUBLE_DGRAM_LEN:
+        if len(dgram) - start_index < _DOUBLE_DGRAM_LEN:
             raise ParseError("Datagram is too short")
-        return (
-            struct.unpack(">d", dgram[start_index : start_index + _DOUBLE_DGRAM_LEN])[
-                0
-            ],
-            start_index + _DOUBLE_DGRAM_LEN,
-        )
+        val: float = struct.unpack_from(">d", dgram, start_index)[0]
+        return val, start_index + _DOUBLE_DGRAM_LEN
     except (struct.error, TypeError) as e:
         raise ParseError(f"Could not parse datagram {e}") from e
 
@@ -470,11 +457,8 @@ def write_blob(val: bytes | bytearray | memoryview) -> bytes:
         val = val.tobytes()
     if not isinstance(val, (bytes, bytearray)):
         raise BuildError("Blob value must be bytes, bytearray or memoryview")
-    dgram = write_int(len(val))
-    dgram += val
-    while len(dgram) % _BLOB_DGRAM_PAD != 0:
-        dgram += b"\x00"
-    return dgram
+    pad_len = -len(val) % _BLOB_DGRAM_PAD
+    return b"".join((write_int(len(val)), val, b"\x00" * pad_len))
 
 
 def get_date(dgram: bytes, start_index: int) -> tuple[float, int]:
@@ -496,16 +480,22 @@ def get_date(dgram: bytes, start_index: int) -> tuple[float, int]:
     Raises:
         ParseError: If the datagram could not be parsed.
     """
-    if start_index < 0:
-        raise ParseError("start_index < 0")
-    # Check for the special case first.
-    if dgram[start_index : start_index + _TIMETAG_DGRAM_LEN] == ntp.IMMEDIATELY:
-        return IMMEDIATELY, start_index + _TIMETAG_DGRAM_LEN
-    if len(dgram[start_index:]) < _TIMETAG_DGRAM_LEN:
-        raise ParseError("Datagram is too short")
-    timetag, start_index = get_uint64(dgram, start_index)
-    seconds = timetag * ntp._NTP_TIMESTAMP_TO_SECONDS
-    return ntp.ntp_time_to_system_epoch(seconds), start_index
+    try:
+        if start_index < 0:
+            raise ParseError("start_index < 0")
+        if len(dgram) - start_index < _TIMETAG_DGRAM_LEN:
+            raise ParseError("Datagram is too short")
+        seconds: int
+        fraction: int
+        seconds, fraction = struct.unpack_from(">II", dgram, start_index)
+        if seconds == 0 and fraction == 1:
+            return IMMEDIATELY, start_index + _TIMETAG_DGRAM_LEN
+        return (
+            (seconds - ntp._NTP_DELTA) + fraction * ntp._NTP_TIMESTAMP_TO_SECONDS,
+            start_index + _TIMETAG_DGRAM_LEN,
+        )
+    except (struct.error, TypeError) as e:
+        raise ParseError(f"Could not parse datagram {e}") from e
 
 
 def write_date(system_time: int | float | ntp.Timestamp) -> bytes:
@@ -519,6 +509,8 @@ def write_date(system_time: int | float | ntp.Timestamp) -> bytes:
     Raises:
         BuildError: If ``system_time`` cannot be encoded as an NTP timestamp.
     """
+    if isinstance(system_time, bool):
+        raise BuildError(f"Wrong argument value passed: {system_time!r}")
     if isinstance(system_time, ntp.Timestamp):
         seconds, fraction = system_time
         if (
@@ -572,12 +564,10 @@ def get_rgba(dgram: bytes, start_index: int) -> tuple[int, int]:
     try:
         if start_index < 0:
             raise ParseError("start_index < 0")
-        if len(dgram[start_index:]) < _INT_DGRAM_LEN:
+        if len(dgram) - start_index < _INT_DGRAM_LEN:
             raise ParseError("Datagram is too short")
-        return (
-            struct.unpack(">I", dgram[start_index : start_index + _INT_DGRAM_LEN])[0],
-            start_index + _INT_DGRAM_LEN,
-        )
+        val: int = struct.unpack_from(">I", dgram, start_index)[0]
+        return val, start_index + _INT_DGRAM_LEN
     except (struct.error, TypeError) as e:
         raise ParseError(f"Could not parse datagram {e}") from e
 
@@ -622,12 +612,13 @@ def get_midi(dgram: bytes, start_index: int) -> tuple[MidiPacket, int]:
     try:
         if start_index < 0:
             raise ParseError("start_index < 0")
-        if len(dgram[start_index:]) < _INT_DGRAM_LEN:
+        if len(dgram) - start_index < _INT_DGRAM_LEN:
             raise ParseError("Datagram is too short")
-        val = struct.unpack(">I", dgram[start_index : start_index + _INT_DGRAM_LEN])[0]
-        midi_msg = cast(
-            MidiPacket, tuple((val & 0xFF << 8 * i) >> 8 * i for i in range(3, -1, -1))
-        )
-        return (midi_msg, start_index + _INT_DGRAM_LEN)
+        port_id: int
+        status: int
+        data1: int
+        data2: int
+        port_id, status, data1, data2 = struct.unpack_from(">BBBB", dgram, start_index)
+        return ((port_id, status, data1, data2), start_index + _INT_DGRAM_LEN)
     except (struct.error, TypeError) as e:
         raise ParseError(f"Could not parse datagram {e}") from e
