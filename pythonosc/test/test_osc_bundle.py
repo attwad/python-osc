@@ -1,7 +1,8 @@
+import struct
 import unittest
 
 from pythonosc import osc_bundle, osc_message
-from pythonosc.parsing import osc_types
+from pythonosc.parsing import ntp, osc_types
 
 _DGRAM_KNOB_ROTATES_BUNDLE = (
     b"#bundle\x00"
@@ -181,6 +182,21 @@ class TestOscBundle(unittest.TestCase):
         for dgram in invalid_dgrams:
             with self.subTest(dgram=dgram), self.assertRaises(osc_bundle.ParseError):
                 osc_bundle.OscBundle(dgram)
+
+    def test_timetag_immediately(self):
+        bundle = osc_bundle.OscBundle(_DGRAM_EMPTY_BUNDLE)
+        self.assertEqual(ntp.Timestamp(0, 1), bundle.timetag)
+        self.assertEqual(osc_types.IMMEDIATELY, bundle.timestamp)
+
+    def test_timetag_preserves_exact_64bit_ntp_precision(self):
+        for seconds, fraction in (
+            (1, 0x80000001),  # Relative/uptime NTP clock (e.g. NGIMU) with LSB set
+            (3_900_000_000, 0x12345679),  # Wall-clock NTP with sub-microsecond bits
+        ):
+            with self.subTest(seconds=seconds, fraction=fraction):
+                dgram = b"#bundle\x00" + struct.pack(">II", seconds, fraction)
+                bundle = osc_bundle.OscBundle(dgram)
+                self.assertEqual(ntp.Timestamp(seconds, fraction), bundle.timetag)
 
 
 if __name__ == "__main__":

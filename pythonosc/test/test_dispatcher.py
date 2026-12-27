@@ -1,10 +1,17 @@
+import struct
 import time
 import unittest
 import unittest.mock
 
-from pythonosc.dispatcher import Dispatcher, Handler, _compile_address_pattern
+from pythonosc.dispatcher import (
+    Dispatcher,
+    Handler,
+    MessageContext,
+    _compile_address_pattern,
+)
 from pythonosc.osc_bundle_builder import IMMEDIATELY, OscBundleBuilder
-from pythonosc.osc_message_builder import OscMessageBuilder
+from pythonosc.osc_message_builder import OscMessageBuilder, build_msg
+from pythonosc.parsing import ntp, osc_types
 
 
 class _DummyHandler:
@@ -671,6 +678,165 @@ class TestDispatcher(unittest.IsolatedAsyncioTestCase):
 
         mock_sleep.assert_not_called()
         self.assertEqual(["/matched"], called)
+
+    def test_needs_context_standalone_message(self):
+        received = []
+
+        def cb(ctx: MessageContext, address: str, *args: object) -> None:
+            received.append((ctx, address, args))
+
+        self.dispatcher.map("/solo", cb, needs_context=True)
+        msg = build_msg("/solo", [1, "a"])
+        self.dispatcher.call_handlers_for_packet(msg.dgram, ("127.0.0.1", 9000))
+
+        self.assertEqual(
+            [(MessageContext(("127.0.0.1", 9000), None, None), "/solo", (1, "a"))],
+            received,
+        )
+
+    def test_needs_context_bundle_preserves_past_and_relative_timetag(self):
+        received = []
+
+        def cb(ctx: MessageContext, address: str, *args: object) -> None:
+            received.append((ctx, address, args))
+
+        self.dispatcher.map("/imu", cb, needs_context=True)
+        msg = build_msg("/imu", 0.5).dgram
+        # Relative uptime NTP timetag (e.g. NGIMU 1.5s since boot).
+        raw_bundle = (
+            b"#bundle\x00"
+            + struct.pack(">II", 1, 0x80000001)
+            + struct.pack(">i", len(msg))
+            + msg
+        )
+        with unittest.mock.patch("pythonosc.dispatcher.time.sleep") as mock_sleep:
+            self.dispatcher.call_handlers_for_packet(raw_bundle, ("10.0.0.2", 8000))
+
+        mock_sleep.assert_not_called()
+        self.assertEqual(1, len(received))
+        ctx, address, args = received[0]
+        self.assertEqual(("10.0.0.2", 8000), ctx.client_address)
+        self.assertEqual(ntp.Timestamp(1, 0x80000001), ctx.timetag)
+        self.assertIsNotNone(ctx.timestamp)
+        self.assertEqual("/imu", address)
+        self.assertEqual((0.5,), args)
+
+    def test_needs_context_with_fixed_args_and_nested_bundles(self):
+        received = []
+
+        def cb(
+            ctx: MessageContext, address: str, fixed_args: list[object], *args: object
+        ) -> None:
+            received.append((ctx.timetag, address, fixed_args, args))
+
+        self.dispatcher.map("/*", cb, "sensor", needs_context=True)
+        outer_msg = build_msg("/a", 1).dgram
+        inner_msg = build_msg("/b", 2).dgram
+        inner = (
+            b"#bundle\x00"
+            + struct.pack(">II", 5, 0x10)
+            + struct.pack(">i", len(inner_msg))
+            + inner_msg
+        )
+        outer = (
+            b"#bundle\x00"
+            + ntp.IMMEDIATELY
+            + struct.pack(">i", len(outer_msg))
+            + outer_msg
+            + struct.pack(">i", len(inner))
+            + inner
+        )
+
+        self.dispatcher.call_handlers_for_packet(outer, ("127.0.0.1", 1234))
+
+        self.assertEqual(
+            [
+                (ntp.Timestamp(0, 1), "/a", ["sensor"], (1,)),
+                (ntp.Timestamp(5, 0x10), "/b", ["sensor"], (2,)),
+            ],
+            received,
+        )
+
+    async def test_async_dispatch_needs_context(self):
+        received = []
+
+        async def cb(
+            ctx: MessageContext, address: str, *args: object
+        ) -> tuple[str, int]:
+            received.append((ctx, address, args))
+            return ("/ack", 1)
+
+        self.dispatcher.map("/ping", cb, needs_context=True)
+        bundle_builder = OscBundleBuilder(IMMEDIATELY)
+        bundle_builder.add_content(build_msg("/ping", 7))
+        bundle = bundle_builder.build()
+
+        results = await self.dispatcher.async_call_handlers_for_packet(
+            bundle.dgram, ("127.0.0.1", 4321)
+        )
+
+        self.assertEqual([("/ack", 1)], results)
+        self.assertEqual(
+            [
+                (
+                    MessageContext(
+                        ("127.0.0.1", 4321),
+                        ntp.Timestamp(0, 1),
+                        osc_types.IMMEDIATELY,
+                    ),
+                    "/ping",
+                    (7,),
+                )
+            ],
+            received,
+        )
+
+    def test_default_handler_needs_context(self):
+        received = []
+
+        def default_cb(ctx: MessageContext, address: str, *args: object) -> None:
+            received.append((ctx, address, args))
+
+        self.dispatcher.set_default_handler(default_cb, needs_context=True)
+        bundle_builder = OscBundleBuilder(IMMEDIATELY)
+        bundle_builder.add_content(build_msg("/unknown", "x"))
+        self.dispatcher.call_handlers_for_packet(
+            bundle_builder.build().dgram, ("127.0.0.1", 5555)
+        )
+
+        self.assertEqual(1, len(received))
+        self.assertEqual(ntp.Timestamp(0, 1), received[0][0].timetag)
+        self.assertEqual("/unknown", received[0][1])
+
+    def test_unmap_needs_context(self):
+        def cb(ctx: MessageContext, address: str, *args: object) -> None:
+            pass
+
+        self.dispatcher.map("/ctx", cb, needs_context=True)
+        with self.assertRaises(ValueError):
+            self.dispatcher.unmap("/ctx", cb)
+        self.dispatcher.unmap("/ctx", cb, needs_context=True)
+        self.assertEqual([], list(self.dispatcher.handlers_for_address("/ctx")))
+
+    def test_needs_reply_address_and_needs_context_mutually_exclusive(self):
+        def cb(*args):
+            pass
+
+        with self.assertRaises(ValueError):
+            Handler(cb, [], _needs_reply_address=True, _needs_context=True)
+        with self.assertRaises(ValueError):
+            self.dispatcher.map(
+                "/both", cb, needs_reply_address=True, needs_context=True
+            )
+        with self.assertRaises(ValueError):
+            self.dispatcher.set_default_handler(
+                cb, needs_reply_address=True, needs_context=True
+            )
+        self.dispatcher.map("/both", cb, needs_context=True)
+        with self.assertRaises(ValueError):
+            self.dispatcher.unmap(
+                "/both", cb, needs_reply_address=True, needs_context=True
+            )
 
 
 if __name__ == "__main__":

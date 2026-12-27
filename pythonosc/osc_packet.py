@@ -5,19 +5,43 @@ It lets you access easily to OscMessage and OscBundle instances in the packet.
 
 import time
 from collections.abc import Iterator
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, Self
 
 from pythonosc import osc_bundle, osc_message
-from pythonosc.parsing import osc_types
+from pythonosc.parsing import ntp, osc_types
 
 
-# A namedtuple as returned my the _timed_msg_of_bundle function.
-# 1) the system time at which the message should be executed
-#    in seconds since the epoch.
-# 2) the actual message.
-class TimedMessage(NamedTuple):
+class _TimedMessageBase(NamedTuple):
     time: float
     message: osc_message.OscMessage
+
+
+class TimedMessage(_TimedMessageBase):
+    """A message extracted from an OscPacket along with its execution time.
+
+    Unpacks as ``(time, message)`` for backwards compatibility. When the
+    message came from an :class:`~pythonosc.osc_bundle.OscBundle`, ``timetag``
+    holds the bundle's exact 64-bit NTP
+    :class:`~pythonosc.parsing.ntp.Timestamp` and ``timestamp`` holds its raw
+    Unix-epoch float (or ``osc_types.IMMEDIATELY``); for a standalone
+    :class:`~pythonosc.osc_message.OscMessage`, both are ``None``.
+    """
+
+    timetag: ntp.Timestamp | None
+    timestamp: float | None
+
+    def __new__(
+        cls,
+        time: float,
+        message: osc_message.OscMessage,
+        *,
+        timetag: ntp.Timestamp | None = None,
+        timestamp: float | None = None,
+    ) -> Self:
+        self = super().__new__(cls, time, message)
+        self.timetag = timetag
+        self.timestamp = timestamp
+        return self
 
 
 class ParseError(Exception):
@@ -33,26 +57,37 @@ def _timed_msg_of_bundle(
     if max_depth <= 0:
         raise ParseError(f"Bundle nesting depth exceeds maximum of {max_depth}")
     msgs: list[TimedMessage] = []
-    stack: list[tuple[Iterator[Any], float, int]] = [
-        (iter(bundle), bundle.timestamp, 0)
+    stack: list[tuple[Iterator[Any], float, ntp.Timestamp, int]] = [
+        (iter(bundle), bundle.timestamp, bundle.timetag, 0)
     ]
     while stack:
-        contents_iter, timestamp, depth = stack[-1]
+        contents_iter, timestamp, timetag, depth = stack[-1]
         try:
             content = next(contents_iter)
         except StopIteration:
             stack.pop()
             continue
         if type(content) is osc_message.OscMessage:
-            if timestamp == osc_types.IMMEDIATELY or timestamp < now:
-                msgs.append(TimedMessage(now, content))
-            else:
-                msgs.append(TimedMessage(timestamp, content))
+            exec_time = (
+                now
+                if timestamp == osc_types.IMMEDIATELY or timestamp < now
+                else timestamp
+            )
+            msgs.append(
+                TimedMessage(
+                    exec_time,
+                    content,
+                    timetag=timetag,
+                    timestamp=timestamp,
+                )
+            )
         else:
             next_depth = depth + 1
             if next_depth >= max_depth:
                 raise ParseError(f"Bundle nesting depth exceeds maximum of {max_depth}")
-            stack.append((iter(content), content.timestamp, next_depth))
+            stack.append(
+                (iter(content), content.timestamp, content.timetag, next_depth)
+            )
     return msgs
 
 

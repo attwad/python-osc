@@ -126,6 +126,31 @@ The handler must have the same signature as map callbacks:
     def some_callback(address: str, *osc_arguments: ArgValue) -> None: ...
 
 
+Message Context and Bundle Timetags
+------------------------------------
+
+To access sender metadata and the enclosing OSC bundle's 64-bit NTP timetag
+inside a handler callback, pass ``needs_context=True`` to ``Dispatcher.map``
+or ``Dispatcher.set_default_handler``. The callback receives a
+:class:`~pythonosc.dispatcher.MessageContext` as its first argument:
+
+.. code-block:: python
+
+    from pythonosc.dispatcher import Dispatcher, MessageContext
+    from pythonosc.osc_message_builder import ArgValue
+
+    def sensor_handler(context: MessageContext, address: str, *args: ArgValue) -> None:
+        # context.timetag is an ntp.Timestamp(seconds, fraction) for bundle messages,
+        # Timestamp(0, 1) for OSC "immediately", or None for standalone messages.
+        print(context.client_address, context.timetag, address, args)
+
+    disp = Dispatcher()
+    disp.map("/sensors/*", sensor_handler, needs_context=True)
+
+``needs_context=True`` cannot be combined with ``needs_reply_address=True``
+(since ``MessageContext.client_address`` already includes the sender address).
+
+
 Handler Responses
 -----------------
 
