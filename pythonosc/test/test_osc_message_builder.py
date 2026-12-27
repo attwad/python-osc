@@ -105,9 +105,36 @@ class TestOscMessageBuilder(unittest.TestCase):
         self.assertSequenceEqual([huge_list], msg.params)
 
     def test_build_wrong_type_raises(self):
+        cases: list[tuple[osc_message_builder.ArgValue, str]] = [
+            (123, osc_message_builder.OscMessageBuilder.ARG_TYPE_STRING),
+            ("not an int", osc_message_builder.OscMessageBuilder.ARG_TYPE_INT),
+            (1.5, osc_message_builder.OscMessageBuilder.ARG_TYPE_INT),
+            ("not an int64", osc_message_builder.OscMessageBuilder.ARG_TYPE_INT64),
+            (1.5, osc_message_builder.OscMessageBuilder.ARG_TYPE_INT64),
+            (
+                "this is not a float",
+                osc_message_builder.OscMessageBuilder.ARG_TYPE_FLOAT,
+            ),
+            (
+                "this is not a double",
+                osc_message_builder.OscMessageBuilder.ARG_TYPE_DOUBLE,
+            ),
+            ("not a blob", osc_message_builder.OscMessageBuilder.ARG_TYPE_BLOB),
+            ("not rgba", osc_message_builder.OscMessageBuilder.ARG_TYPE_RGBA),
+            ("not midi", osc_message_builder.OscMessageBuilder.ARG_TYPE_MIDI),
+            ((1, 2, 3), osc_message_builder.OscMessageBuilder.ARG_TYPE_MIDI),
+        ]
+        for value, arg_type in cases:
+            with self.subTest(value=value, arg_type=arg_type):
+                builder = osc_message_builder.OscMessageBuilder(address="/SYNC")
+                builder.add_arg(value, arg_type)
+                self.assertRaises(osc_message_builder.BuildError, builder.build)
+
+    def test_explicit_float_and_double_accept_int(self):
         builder = osc_message_builder.OscMessageBuilder(address="/SYNC")
-        builder.add_arg("this is not a float", builder.ARG_TYPE_FLOAT)
-        self.assertRaises(osc_message_builder.BuildError, builder.build)
+        builder.add_arg(42, builder.ARG_TYPE_FLOAT)
+        builder.add_arg(42, builder.ARG_TYPE_DOUBLE)
+        self.assertEqual([42.0, 42.0], builder.build().params)
 
     def test_build_float_out_of_range_raises(self):
         for value in (1e40, -1e40):

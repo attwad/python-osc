@@ -129,7 +129,9 @@ class SimpleUDPClient(UDPClient):
         msg = build_msg(address, value)
         self.send(msg)
 
-    def get_messages(self, timeout: float | None = None) -> Generator:
+    def get_messages(
+        self, timeout: float | None = None
+    ) -> Generator[OscMessage, None, None]:
         """Wait ``timeout`` seconds for a message from the server and convert it to an :class:`~pythonosc.osc_message.OscMessage`.
 
         Args:

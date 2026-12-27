@@ -9,15 +9,10 @@ import threading
 import time
 from collections.abc import Callable, Coroutine, Generator
 from dataclasses import dataclass
-from typing import (
-    Any,
-    AnyStr,
-    overload,
-)
+from typing import Any, overload
 
 from pythonosc import osc_packet
 from pythonosc.osc_message import OscMessage
-from pythonosc.osc_message_builder import ArgValue
 from pythonosc.parsing import ntp
 
 
@@ -140,7 +135,7 @@ class Handler:
 
     def __init__(
         self,
-        _callback: Callable,
+        _callback: Callable[..., Any],
         _args: Any | list[Any],
         _needs_reply_address: bool = False,
         _needs_context: bool = False,
@@ -179,7 +174,7 @@ class Handler:
         *,
         timetag: ntp.Timestamp | None = None,
         timestamp: float | None = None,
-    ) -> AnyStr | tuple[AnyStr, ArgValue] | None:
+    ) -> Any:
         """Invokes the associated callback function
 
         Args:
@@ -221,7 +216,7 @@ class Handler:
         *,
         timetag: ntp.Timestamp | None = None,
         timestamp: float | None = None,
-    ) -> AnyStr | tuple[AnyStr, ArgValue] | None:
+    ) -> Any:
         """Invokes the associated callback function (asynchronously)
 
         If the callback returns a coroutine, it is awaited.
@@ -278,7 +273,7 @@ class Dispatcher:
     def map(
         self,
         address: str,
-        handler: Callable,
+        handler: Callable[..., Any],
         *args: Any | list[Any],
         needs_reply_address: bool = False,
         needs_context: bool = False,
@@ -343,7 +338,7 @@ class Dispatcher:
     def unmap(
         self,
         address: str,
-        handler: Callable,
+        handler: Callable[..., Any],
         *args: Any | list[Any],
         needs_reply_address: bool = False,
         needs_context: bool = False,
@@ -431,7 +426,7 @@ class Dispatcher:
 
     def call_handlers_for_packet(
         self, data: bytes, client_address: tuple[str, int]
-    ) -> list:
+    ) -> list[Any]:
         """Invoke handlers for all messages in OSC packet
 
         The incoming OSC Packet is decoded and the handlers for each included message is found and invoked.
@@ -468,7 +463,7 @@ class Dispatcher:
 
     async def async_call_handlers_for_packet(
         self, data: bytes, client_address: tuple[str, int]
-    ) -> list:
+    ) -> list[Any]:
         """This function calls the handlers registered to the dispatcher for
         every message it found in the packet.
 
@@ -513,7 +508,7 @@ class Dispatcher:
 
     def set_default_handler(
         self,
-        handler: Callable | None,
+        handler: Callable[..., Any] | None,
         needs_reply_address: bool = False,
         needs_context: bool = False,
     ) -> None:

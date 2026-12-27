@@ -2,7 +2,7 @@
 
 from collections.abc import Iterable
 from datetime import datetime
-from typing import Any
+from typing import Any, TypeGuard
 
 from pythonosc import osc_message
 from pythonosc.parsing import ntp, osc_types
@@ -220,25 +220,68 @@ class OscMessageBuilder:
             dgram += osc_types.write_string(f",{arg_types}")
             for arg_type, value in self._args:
                 if arg_type in (self.ARG_TYPE_STRING, self.ARG_TYPE_SYMBOL):
-                    dgram += osc_types.write_string(value)  # type: ignore[arg-type]
+                    if not isinstance(value, str):
+                        raise osc_types.BuildError(
+                            f"Expected str for OSC string argument, got {type(value).__name__}"
+                        )
+                    dgram += osc_types.write_string(value)
                 elif arg_type == self.ARG_TYPE_CHAR:
-                    dgram += osc_types.write_char(value)  # type: ignore[arg-type]
+                    if not isinstance(value, str):
+                        raise osc_types.BuildError(
+                            f"Expected str for OSC char argument, got {type(value).__name__}"
+                        )
+                    dgram += osc_types.write_char(value)
                 elif arg_type == self.ARG_TYPE_INT:
-                    dgram += osc_types.write_int(value)  # type: ignore[arg-type]
+                    if not isinstance(value, int):
+                        raise osc_types.BuildError(
+                            f"Expected int for OSC int32 argument, got {type(value).__name__}"
+                        )
+                    dgram += osc_types.write_int(value)
                 elif arg_type == self.ARG_TYPE_INT64:
-                    dgram += osc_types.write_int64(value)  # type: ignore[arg-type]
+                    if not isinstance(value, int):
+                        raise osc_types.BuildError(
+                            f"Expected int for OSC int64 argument, got {type(value).__name__}"
+                        )
+                    dgram += osc_types.write_int64(value)
                 elif arg_type == self.ARG_TYPE_FLOAT:
-                    dgram += osc_types.write_float(value)  # type: ignore[arg-type]
+                    if not isinstance(value, (int, float)):
+                        raise osc_types.BuildError(
+                            f"Expected float for OSC float32 argument, got {type(value).__name__}"
+                        )
+                    dgram += osc_types.write_float(value)
                 elif arg_type == self.ARG_TYPE_DOUBLE:
-                    dgram += osc_types.write_double(value)  # type: ignore[arg-type]
+                    if not isinstance(value, (int, float)):
+                        raise osc_types.BuildError(
+                            f"Expected float for OSC float64 argument, got {type(value).__name__}"
+                        )
+                    dgram += osc_types.write_double(value)
                 elif arg_type == self.ARG_TYPE_BLOB:
-                    dgram += osc_types.write_blob(value)  # type: ignore[arg-type]
+                    if not isinstance(value, (bytes, bytearray, memoryview)):
+                        raise osc_types.BuildError(
+                            f"Expected bytes-like object for OSC blob argument, got {type(value).__name__}"
+                        )
+                    dgram += osc_types.write_blob(value)
                 elif arg_type == self.ARG_TYPE_RGBA:
-                    dgram += osc_types.write_rgba(value)  # type: ignore[arg-type]
+                    if not isinstance(value, int):
+                        raise osc_types.BuildError(
+                            f"Expected int for OSC RGBA argument, got {type(value).__name__}"
+                        )
+                    dgram += osc_types.write_rgba(value)
                 elif arg_type == self.ARG_TYPE_MIDI:
-                    dgram += osc_types.write_midi(value)  # type: ignore[arg-type]
+                    if not _is_midi_packet(value):
+                        raise osc_types.BuildError(
+                            "Expected 4-tuple of byte integers (0..255) for OSC MIDI argument"
+                        )
+                    dgram += osc_types.write_midi(value)
                 elif arg_type == self.ARG_TYPE_TIMETAG:
-                    dgram += osc_types.write_timetag(value)  # type: ignore[arg-type]
+                    if isinstance(
+                        value, (ntp.Timestamp, datetime, int, float)
+                    ) or _is_timetag_tuple(value):
+                        dgram += osc_types.write_timetag(value)
+                    else:
+                        raise osc_types.BuildError(
+                            f"Expected timetag value for OSC timetag argument, got {type(value).__name__}"
+                        )
                 elif arg_type in (
                     self.ARG_TYPE_TRUE,
                     self.ARG_TYPE_FALSE,
@@ -256,7 +299,7 @@ class OscMessageBuilder:
             raise BuildError(f"Could not build the message: {be}") from be
 
 
-def _is_midi_packet(value: Any) -> bool:
+def _is_midi_packet(value: Any) -> TypeGuard[osc_types.MidiPacket]:
     """Return True if value is a 4-tuple of byte integers representing a MIDI packet."""
     return (
         isinstance(value, tuple)
@@ -268,7 +311,7 @@ def _is_midi_packet(value: Any) -> bool:
     )
 
 
-def _is_timetag_tuple(value: Any) -> bool:
+def _is_timetag_tuple(value: Any) -> TypeGuard[tuple[datetime, int]]:
     """Return True if value is a ``(datetime, fraction)`` OSC timetag tuple."""
     return (
         isinstance(value, tuple)
