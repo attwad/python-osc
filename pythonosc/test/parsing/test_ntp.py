@@ -32,9 +32,8 @@ class TestNTP(unittest.TestCase):
             None,
         ]
         for value in invalid_timestamps:
-            with self.subTest(value=value):
-                with self.assertRaises(ntp.NtpError):
-                    ntp.system_time_to_ntp(value)  # type: ignore[arg-type]
+            with self.subTest(value=value), self.assertRaises(ntp.NtpError):
+                ntp.system_time_to_ntp(value)  # type: ignore[arg-type]
 
     def test_system_time_to_ntp_boundaries_and_fractional_precision(self):
         # Exact NTP epoch (1900-01-01 00:00:00 UTC)

@@ -108,7 +108,7 @@ class Handler:
 
     def invoke(
         self, client_address: tuple[str, int], message: OscMessage
-    ) -> None | AnyStr | tuple[AnyStr, ArgValue]:
+    ) -> AnyStr | tuple[AnyStr, ArgValue] | None:
         """Invokes the associated callback function
 
         Args:
@@ -133,7 +133,7 @@ class Handler:
 
     async def async_invoke(
         self, client_address: tuple[str, int], message: OscMessage
-    ) -> None | AnyStr | tuple[AnyStr, ArgValue]:
+    ) -> AnyStr | tuple[AnyStr, ArgValue] | None:
         """Invokes the associated callback function (asynchronously)
 
         If the callback returns a coroutine, it is awaited.
