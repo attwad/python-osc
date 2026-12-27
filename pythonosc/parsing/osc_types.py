@@ -69,16 +69,11 @@ def get_string(dgram: bytes, start_index: int) -> tuple[str, int]:
     if start_index < 0:
         raise ParseError("start_index < 0")
     try:
-        # bytes.find scans in C, where the loop below costs ~70 ns per byte.
-        # The loop still runs on a missing null or another type, so they raise as before.
-        fast = isinstance(dgram, (bytes, bytearray)) and isinstance(start_index, int)
-        end = dgram.find(0, start_index) if fast else -1
-        if end >= 0:
-            offset = end - start_index
-        else:
-            offset = 0
-            while dgram[start_index + offset] != 0:
-                offset += 1
+        # bytes.find scans in C, where a byte loop in Python costs ~70 ns per byte.
+        end = dgram.find(0, start_index)
+        if end == -1:
+            raise ParseError("Datagram is too short")
+        offset = end - start_index
 
         # OSC spec: "followed by a null, followed by 0-3 additional null characters
         # to make the total number of bits a multiple of 32"
@@ -94,10 +89,8 @@ def get_string(dgram: bytes, start_index: int) -> tuple[str, int]:
         return data_str.decode("utf-8"), start_index + total_len
     except UnicodeDecodeError as error:
         raise ParseError(f"Could not decode OSC string: {error}") from error
-    except IndexError as ie:
-        raise ParseError(f"Could not parse datagram {ie}") from ie
-    except TypeError as te:
-        raise ParseError(f"Could not parse datagram {te}") from te
+    except (AttributeError, TypeError) as error:
+        raise ParseError(f"Could not parse datagram {error}") from error
 
 
 def write_int(val: int) -> bytes:
