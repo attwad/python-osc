@@ -3,11 +3,12 @@
 import asyncio
 import collections
 import functools
+import inspect
 import logging
 import re
 import threading
 import time
-from collections.abc import Callable, Coroutine, Generator
+from collections.abc import Callable, Generator
 from dataclasses import dataclass
 from typing import Any, overload
 
@@ -36,9 +37,23 @@ class MessageContext:
     timestamp: float | None = None
 
 
+_PATTERN_META_RE = re.compile(r"[*?\[{]|//")
+
+
+@dataclass(frozen=True, slots=True)
+class _MappingsSnapshot:
+    all_mappings: tuple[tuple[str, tuple["Handler", ...]], ...]
+    exact_map: dict[str, tuple[int, tuple["Handler", ...]]]
+    wildcard_mappings: tuple[tuple[int, str, tuple["Handler", ...]], ...]
+
+
 @functools.lru_cache(maxsize=1024)
 def _compile_address_pattern(address_pattern: str) -> re.Pattern[str] | None:
     """Convert an OSC Address Pattern to a compiled Python regular expression.
+
+    Supports OSC 1.0 pattern syntax (``*``, ``?``, ``[...]``, ``{...}``) and
+    the OSC 1.1 ``//`` operator (Freed & Schmeder, NIME 2009), which matches
+    zero or more OSC containers separated by ``/``.
 
     Spec: https://opensoundcontrol.stanford.edu/spec-1_0.html#osc-address-patterns
     """
@@ -46,7 +61,11 @@ def _compile_address_pattern(address_pattern: str) -> re.Pattern[str] | None:
     i = 0
     while i < len(address_pattern):
         c = address_pattern[i]
-        if c == "*":
+        if c == "/" and i + 1 < len(address_pattern) and address_pattern[i + 1] == "/":
+            while i + 1 < len(address_pattern) and address_pattern[i + 1] == "/":
+                i += 1
+            pattern += "(?:/[^/]+)*/"
+        elif c == "*":
             pattern += "[^/]*"
         elif c == "?":
             pattern += "[^/]"
@@ -157,11 +176,11 @@ class Handler:
         self.needs_reply_address = _needs_reply_address
         self.needs_context = _needs_context
 
-    # needed for test module
-    def __eq__(self, other: Any) -> bool:
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, Handler):
+            return NotImplemented
         return (
-            isinstance(self, type(other))
-            and self.callback == other.callback
+            self.callback == other.callback
             and self.args == other.args
             and self.needs_reply_address == other.needs_reply_address
             and self.needs_context == other.needs_context
@@ -219,7 +238,7 @@ class Handler:
     ) -> Any:
         """Invokes the associated callback function (asynchronously)
 
-        If the callback returns a coroutine, it is awaited.
+        If the callback returns an awaitable, it is awaited.
 
         Args:
             client_address: Address match that causes the invocation
@@ -237,8 +256,8 @@ class Handler:
             timestamp=timestamp,
         )
         # iscoroutinefunction() is False for an object with an async __call__ method
-        # and for a function that returns a coroutine, so check the result.
-        if isinstance(result, Coroutine):
+        # and for a function that returns an awaitable, so check the result.
+        if inspect.isawaitable(result):
             return await result
         return result
 
@@ -263,9 +282,7 @@ class Dispatcher:
         self._map: collections.defaultdict[str, list[Handler]] = (
             collections.defaultdict(list)
         )
-        self._mappings_snapshot: tuple[tuple[str, tuple[Handler, ...]], ...] | None = (
-            None
-        )
+        self._mappings_snapshot: _MappingsSnapshot | None = None
         self._default_handler: Handler | None = None
         self._strict_timing = strict_timing
         self._lock = threading.Lock()
@@ -360,12 +377,17 @@ class Dispatcher:
 
     def unmap(
         self,
-        address,
-        handler,
-        *args,
-        needs_reply_address=False,
-        needs_context=False,
-    ):
+        address: str,
+        handler: Handler | Callable[..., Any],
+        *args: Any | list[Any],
+        needs_reply_address: bool = False,
+        needs_context: bool = False,
+    ) -> None:
+        target = (
+            handler
+            if isinstance(handler, Handler)
+            else Handler(handler, list(args), needs_reply_address, needs_context)
+        )
         with self._lock:
             handlers = self._map.get(address)
             if not handlers:
@@ -373,21 +395,33 @@ class Dispatcher:
                     f"Address '{address}' doesn't have handler '{handler}' mapped to it"
                 )
             try:
-                if isinstance(handler, Handler):
-                    handlers.remove(handler)
-                else:
-                    handlers.remove(
-                        Handler(handler, list(args), needs_reply_address, needs_context)
-                    )
+                handlers.remove(target)
             except ValueError as e:
-                if str(e) == "list.remove(x): x not in list":
-                    raise ValueError(
-                        f"Address '{address}' doesn't have handler '{handler}' mapped to it"
-                    ) from e
-                raise
+                raise ValueError(
+                    f"Address '{address}' doesn't have handler '{handler}' mapped to it"
+                ) from e
             if not handlers:
                 del self._map[address]
             self._mappings_snapshot = None
+
+    def _build_snapshot(self) -> _MappingsSnapshot:
+        all_mappings: list[tuple[str, tuple[Handler, ...]]] = []
+        exact_map: dict[str, tuple[int, tuple[Handler, ...]]] = {}
+        wildcard_mappings: list[tuple[int, str, tuple[Handler, ...]]] = []
+        for idx, (addr, handlers) in enumerate(self._map.items()):
+            if not handlers:
+                continue
+            handlers_tuple = tuple(handlers)
+            all_mappings.append((addr, handlers_tuple))
+            if "*" in addr:
+                wildcard_mappings.append((idx, addr, handlers_tuple))
+            else:
+                exact_map[addr] = (idx, handlers_tuple)
+        return _MappingsSnapshot(
+            all_mappings=tuple(all_mappings),
+            exact_map=exact_map,
+            wildcard_mappings=tuple(wildcard_mappings),
+        )
 
     def handlers_for_address(
         self, address_pattern: str
@@ -400,27 +434,56 @@ class Dispatcher:
         Returns:
             Generator yielding Handlers matching address_pattern
         """
-        patterncompiled = _compile_address_pattern(address_pattern)
+        is_exact = _PATTERN_META_RE.search(address_pattern) is None
+        patterncompiled: re.Pattern[str] | None = None
+        if not is_exact:
+            patterncompiled = _compile_address_pattern(address_pattern)
+            if patterncompiled is None:
+                return
 
         with self._lock:
             if self._mappings_snapshot is None:
-                self._mappings_snapshot = tuple(
-                    (addr, tuple(handlers))
-                    for addr, handlers in self._map.items()
-                    if handlers
-                )
-            mappings = self._mappings_snapshot
+                self._mappings_snapshot = self._build_snapshot()
+            snapshot = self._mappings_snapshot
             default_handler = self._default_handler
 
         matched = False
-        for addr, handlers in mappings:
-            if (patterncompiled is not None and patterncompiled.match(addr)) or (
-                "*" in addr and _compile_wildcard_address(addr).match(address_pattern)
-            ):
-                yield from handlers
-                matched = True
+        if is_exact:
+            exact_entry = snapshot.exact_map.get(address_pattern)
+            if not snapshot.wildcard_mappings:
+                if exact_entry is not None:
+                    yield from exact_entry[1]
+                    matched = True
+            elif exact_entry is None:
+                for _, addr, handlers in snapshot.wildcard_mappings:
+                    if _compile_wildcard_address(addr).match(address_pattern):
+                        yield from handlers
+                        matched = True
+            else:
+                exact_idx, exact_handlers = exact_entry
+                exact_yielded = False
+                for idx, addr, handlers in snapshot.wildcard_mappings:
+                    if not exact_yielded and idx > exact_idx:
+                        yield from exact_handlers
+                        exact_yielded = True
+                        matched = True
+                    if _compile_wildcard_address(addr).match(address_pattern):
+                        yield from handlers
+                        matched = True
+                if not exact_yielded:
+                    yield from exact_handlers
+                    matched = True
+        else:
+            assert patterncompiled is not None
+            for addr, handlers in snapshot.all_mappings:
+                if patterncompiled.match(addr) or (
+                    "*" in addr
+                    and _compile_wildcard_address(addr).match(address_pattern)
+                ):
+                    yield from handlers
+                    matched = True
 
-        if not matched and patterncompiled is not None and default_handler:
+        if not matched and default_handler:
             logging.debug("No handler matched but default handler present, added it.")
             yield default_handler
 

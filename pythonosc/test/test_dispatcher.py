@@ -1,7 +1,9 @@
+import asyncio
 import struct
 import time
 import unittest
 import unittest.mock
+from collections.abc import Generator
 
 from pythonosc.dispatcher import (
     Dispatcher,
@@ -474,7 +476,7 @@ class TestDispatcher(unittest.IsolatedAsyncioTestCase):
         self.dispatcher.map("/cached/1", _DummyHandler(1))
         self.sortAndAssertSequenceEqual(
             [Handler(_DummyHandler(1), [])],
-            self.dispatcher.handlers_for_address("/cached/1"),
+            self.dispatcher.handlers_for_address("/cached/*"),
         )
         info_after_first = _compile_address_pattern.cache_info()
         self.assertEqual(info_after_first.misses, 1)
@@ -482,7 +484,7 @@ class TestDispatcher(unittest.IsolatedAsyncioTestCase):
 
         self.sortAndAssertSequenceEqual(
             [Handler(_DummyHandler(1), [])],
-            self.dispatcher.handlers_for_address("/cached/1"),
+            self.dispatcher.handlers_for_address("/cached/*"),
         )
         info_after_second = _compile_address_pattern.cache_info()
         self.assertEqual(info_after_second.misses, 1)
@@ -501,7 +503,7 @@ class TestDispatcher(unittest.IsolatedAsyncioTestCase):
 
         # Cache size stays bounded by maxsize=1024.
         for i in range(1100):
-            _compile_address_pattern(f"/dynamic/{i}")
+            _compile_address_pattern(f"/dynamic/{i}/*")
         self.assertLessEqual(_compile_address_pattern.cache_info().currsize, 1024)
 
     def test_mappings_snapshot_reused_and_invalidated_on_map_unmap(self):
@@ -558,7 +560,6 @@ class TestDispatcher(unittest.IsolatedAsyncioTestCase):
         cases = [
             ("/foo(bar/*", "/foo(bar/1", "/foobar/1"),
             ("/foo)bar/*", "/foo)bar/1", "/foobar/1"),
-            ("/foo[bar/*", "/foo[bar/1", "/foob/1"),
             ("/foo[ab]/*", "/foo[ab]/1", "/fooa/1"),
             ("/v1.0/*", "/v1.0/value", "/v1X0/value"),
             ("/a+b/*", "/a+b/1", "/aaab/1"),
@@ -580,6 +581,16 @@ class TestDispatcher(unittest.IsolatedAsyncioTestCase):
                 self.sortAndAssertSequenceEqual(
                     [], disp.handlers_for_address(non_matching_addr)
                 )
+
+        # Unclosed '[' in a mapped wildcard address is escaped cleanly without re.error,
+        # while an incoming address with an unclosed '[' is rejected as an invalid pattern.
+        compiled = _compile_wildcard_address("/foo[bar/*")
+        self.assertIsNotNone(compiled.match("/foo[bar/1"))
+        self.assertIsNone(compiled.match("/foob/1"))
+        disp_bracket = Dispatcher()
+        disp_bracket.map("/foo[bar/*", _DummyHandler(1))
+        self.assertEqual([], list(disp_bracket.handlers_for_address("/foob/1")))
+        self.assertEqual([], list(disp_bracket.handlers_for_address("/foo[bar/1")))
 
     def test_unmatched_future_bundle_does_not_sleep(self):
         self.dispatcher.map("/other", lambda address, *args: None)
@@ -1000,6 +1011,277 @@ class TestDispatcher(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             self.dispatcher.unmap(
                 "/both", cb, needs_reply_address=True, needs_context=True
+            )
+
+    def test_handler_eq_with_non_handler_and_subclasses(self) -> None:
+        def cb(*args: object) -> None:
+            pass
+
+        def other_cb(*args: object) -> None:
+            pass
+
+        handler = Handler(cb, [1])
+        non_handlers: tuple[object, ...] = (object(), None, 42, "handler")
+        for other in non_handlers:
+            with self.subTest(other=other):
+                self.assertIs(Handler.__eq__(handler, other), NotImplemented)
+                self.assertFalse(handler == other)
+                self.assertTrue(handler != other)
+
+        # Returning NotImplemented delegates to reflected __eq__ (e.g. mock.ANY).
+        self.assertEqual(handler, unittest.mock.ANY)
+
+        class PlainSubHandler(Handler):
+            pass
+
+        class TaggedSubHandler(Handler):
+            def __init__(self, tag: str) -> None:
+                super().__init__(cb, [1])
+                self.tag = tag
+
+            def __eq__(self, other: object) -> bool:
+                if isinstance(other, TaggedSubHandler):
+                    return super().__eq__(other) and self.tag == other.tag
+                return False
+
+        same_sub = PlainSubHandler(cb, [1])
+        diff_sub = PlainSubHandler(other_cb, [1])
+        self.assertEqual(handler, same_sub)
+        self.assertEqual(same_sub, handler)
+        self.assertNotEqual(handler, diff_sub)
+        self.assertNotEqual(diff_sub, handler)
+
+        tagged_a = TaggedSubHandler("a")
+        tagged_b = TaggedSubHandler("b")
+        self.assertNotEqual(handler, tagged_a)
+        self.assertNotEqual(tagged_a, handler)
+        self.assertEqual(tagged_a, TaggedSubHandler("a"))
+        self.assertNotEqual(tagged_a, tagged_b)
+
+    def test_double_slash_osc11_patterns(self) -> None:
+        addresses = [
+            "/",
+            "/foo",
+            "/a/foo",
+            "/a/b/c/foo",
+            "/xfoo",
+            "/foo/bar",
+            "/a/b",
+            "/a/x/b",
+            "/a/x/y/b",
+            "/ab",
+            "/ax/b",
+            "/a/b/c",
+            "/a/x/b/c",
+            "/a/b/y/c",
+            "/a/x/b/y/z/c",
+            "/a/x/y/c",
+            "/vol",
+            "/volume",
+            "/track/1/vol_left",
+            "/track/1/vol/left",
+            "/a/",
+            "/a/x/",
+            "/a/x/y/",
+            "/a",
+            "/a/x",
+            "/a/b\n",
+        ]
+        by_addr = {}
+        for idx, addr in enumerate(addresses):
+            h = self.dispatcher.map(addr, _DummyHandler(idx))
+            by_addr[addr] = h
+
+        cases = [
+            ("//foo", ["/foo", "/a/foo", "/a/b/c/foo"]),
+            ("/a//b", ["/a/b", "/a/x/b", "/a/x/y/b"]),
+            ("/a//b//c", ["/a/b/c", "/a/x/b/c", "/a/b/y/c", "/a/x/b/y/z/c"]),
+            ("//vol*", ["/vol", "/volume", "/track/1/vol_left"]),
+            (
+                "//?",
+                [
+                    "/a/b",
+                    "/a/x/b",
+                    "/a/x/y/b",
+                    "/ax/b",
+                    "/a/b/c",
+                    "/a/x/b/c",
+                    "/a/b/y/c",
+                    "/a/x/b/y/z/c",
+                    "/a/x/y/c",
+                    "/a",
+                    "/a/x",
+                ],
+            ),
+            ("//[a-b]", ["/a", "/a/b", "/a/x/b", "/a/x/y/b", "/ax/b"]),
+            ("//{foo,vol}", ["/foo", "/a/foo", "/a/b/c/foo", "/vol"]),
+            ("/{a,track}//b", ["/a/b", "/a/x/b", "/a/x/y/b"]),
+            ("/a//", ["/a/", "/a/x/", "/a/x/y/"]),
+            ("//", ["/", "/a/", "/a/x/", "/a/x/y/"]),
+            ("/", ["/"]),
+            ("///foo", ["/foo", "/a/foo", "/a/b/c/foo"]),
+            ("/a///b", ["/a/b", "/a/x/b", "/a/x/y/b"]),
+            ("////", ["/", "/a/", "/a/x/", "/a/x/y/"]),
+        ]
+        for pattern, expected_addrs in cases:
+            with self.subTest(pattern=pattern):
+                self.sortAndAssertSequenceEqual(
+                    [by_addr[a] for a in expected_addrs],
+                    self.dispatcher.handlers_for_address(pattern),
+                )
+
+        # //* matches every OSC address in the tree.
+        self.sortAndAssertSequenceEqual(
+            list(by_addr.values()),
+            self.dispatcher.handlers_for_address("//*"),
+        )
+
+    def test_double_slash_dispatch_packet(self) -> None:
+        received: list[tuple[str, tuple[object, ...]]] = []
+        self.dispatcher.map("/foo", lambda addr, *a: received.append((addr, a)))
+        self.dispatcher.map("/synth/1/foo", lambda addr, *a: received.append((addr, a)))
+        self.dispatcher.map("/synth/1/bar", lambda addr, *a: received.append((addr, a)))
+
+        msg = build_msg("//foo", 42)
+        self.dispatcher.call_handlers_for_packet(msg.dgram, ("127.0.0.1", 1234))
+        self.assertEqual([("//foo", (42,)), ("//foo", (42,))], received)
+
+    def test_invalid_pattern_does_not_match_wildcard_or_default_handler(self) -> None:
+        self.dispatcher.map("/*", _DummyHandler(1))
+        self.dispatcher.map("/foo/*", _DummyHandler(2))
+        self.dispatcher.set_default_handler(_DummyHandler(99))
+
+        for bad_pattern in (
+            "/[bad",
+            "/foo{a",
+            "/foo/[bad",
+            "/foo/{a,b",
+            "/[]",
+            "/[!]",
+            "/[z-a]",
+            "/[a/b]",
+            "/{a/b,c}",
+            "//[bad",
+            "/a//{unclosed",
+        ):
+            with self.subTest(pattern=bad_pattern):
+                self.assertEqual(
+                    [], list(self.dispatcher.handlers_for_address(bad_pattern))
+                )
+
+    def test_exact_match_fast_path_skips_pattern_compilation(self) -> None:
+        _compile_address_pattern.cache_clear()
+        self.dispatcher.map("/exact/one", _DummyHandler(1))
+        self.dispatcher.map("/v1.0/a+b", _DummyHandler(2))
+        self.dispatcher.set_default_handler(_DummyHandler(99))
+
+        self.assertEqual(
+            [Handler(_DummyHandler(1), [])],
+            list(self.dispatcher.handlers_for_address("/exact/one")),
+        )
+        self.assertEqual(
+            [Handler(_DummyHandler(2), [])],
+            list(self.dispatcher.handlers_for_address("/v1.0/a+b")),
+        )
+        self.assertEqual(
+            [Handler(_DummyHandler(99), [])],
+            list(self.dispatcher.handlers_for_address("/unmapped/path")),
+        )
+
+        info = _compile_address_pattern.cache_info()
+        self.assertEqual(0, info.misses)
+        self.assertEqual(0, info.hits)
+
+    def test_exact_match_fast_path_preserves_order_with_wildcards(self) -> None:
+        h_all = self.dispatcher.map("/*", _DummyHandler(1))
+        self.dispatcher.map("/other", _DummyHandler(2))
+        h_foo1 = self.dispatcher.map("/foo", _DummyHandler(3))
+        h_foo2 = self.dispatcher.map("/foo", _DummyHandler(4))
+        h_foo_star = self.dispatcher.map("/foo*", _DummyHandler(5))
+        self.dispatcher.map("/baz*", _DummyHandler(6))
+
+        # Exact match interleaved between wildcard mappings keeps registration order.
+        self.assertEqual(
+            [h_all, h_foo1, h_foo2, h_foo_star],
+            list(self.dispatcher.handlers_for_address("/foo")),
+        )
+        # Wildcard-only match when no exact route exists.
+        self.assertEqual(
+            [h_all, h_foo_star],
+            list(self.dispatcher.handlers_for_address("/foobar")),
+        )
+        # Exact route before all wildcards.
+        disp_before = Dispatcher()
+        hb1 = disp_before.map("/foo", _DummyHandler(1))
+        hb2 = disp_before.map("/*", _DummyHandler(2))
+        self.assertEqual([hb1, hb2], list(disp_before.handlers_for_address("/foo")))
+
+        # Exact route after all wildcards.
+        disp_after = Dispatcher()
+        ha1 = disp_after.map("/*", _DummyHandler(1))
+        ha2 = disp_after.map("/foo", _DummyHandler(2))
+        self.assertEqual([ha1, ha2], list(disp_after.handlers_for_address("/foo")))
+
+        # Pattern containing '*' takes pattern path without duplicate yields.
+        disp_star = Dispatcher()
+        hs = disp_star.map("/*", _DummyHandler(1))
+        self.assertEqual([hs], list(disp_star.handlers_for_address("/*")))
+
+    async def test_async_invoke_awaits_future_and_custom_awaitable(self) -> None:
+        loop = asyncio.get_running_loop()
+
+        def returns_future(address: str, value: int) -> asyncio.Future[tuple[str, int]]:
+            fut: asyncio.Future[tuple[str, int]] = loop.create_future()
+            fut.set_result((address, value))
+            return fut
+
+        class CustomAwaitable:
+            def __init__(self, value: tuple[str, int]) -> None:
+                self._value = value
+
+            def __await__(self) -> Generator[None, None, tuple[str, int]]:
+                async def _resolve() -> tuple[str, int]:
+                    return self._value
+
+                return _resolve().__await__()
+
+        def returns_custom(address: str, value: int) -> CustomAwaitable:
+            return CustomAwaitable((address, value))
+
+        self.dispatcher.map("/fut", returns_future)
+        self.dispatcher.map("/custom", returns_custom)
+
+        res_fut = await self.dispatcher.async_call_handlers_for_packet(
+            build_msg("/fut", 7).dgram, ("127.0.0.1", 1234)
+        )
+        res_custom = await self.dispatcher.async_call_handlers_for_packet(
+            build_msg("/custom", 9).dgram, ("127.0.0.1", 1234)
+        )
+        self.assertEqual([("/fut", 7)], res_fut)
+        self.assertEqual([("/custom", 9)], res_custom)
+
+    def test_unmap_missing_handler_on_existing_address_chains_value_error(self) -> None:
+        def h1(address: str, *args: object) -> None:
+            pass
+
+        def h2(address: str, *args: object) -> None:
+            pass
+
+        self.dispatcher.map("/exists", h1)
+        with self.assertRaises(ValueError) as ctx:
+            self.dispatcher.unmap("/exists", h2)
+        self.assertIsInstance(ctx.exception.__cause__, ValueError)
+        self.assertEqual(
+            [Handler(h1, [])],
+            list(self.dispatcher.handlers_for_address("/exists")),
+        )
+
+        # Invalid mutually exclusive flags fail with constructor ValueError even when unmapped.
+        with self.assertRaisesRegex(
+            ValueError, "Cannot set both needs_reply_address and needs_context"
+        ):
+            self.dispatcher.unmap(
+                "/never_mapped", h1, needs_reply_address=True, needs_context=True
             )
 
 
