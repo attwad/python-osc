@@ -151,6 +151,9 @@ class FramingParser:
         )
 
         self.start += consumed
+        if self.start == len(self.buf):
+            del self.buf[:]
+            self.start = 0
 
         return messages
 

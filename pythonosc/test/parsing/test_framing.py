@@ -179,6 +179,40 @@ class TestFramingParser:
     def test_compaction(self, parser: FramingParser) -> None:
         for _ in range(4):
             assert parser.feed(b"[tests]") == [b"tests"]
+            assert len(parser.buf) == 0
+            assert parser.start == 0
+
+    def test_compaction_with_partial_frame_then_reclaims(
+        self, parser: FramingParser
+    ) -> None:
+        assert parser.feed(b"[12345][67") == [b"12345"]
+        assert parser.remaining == b"[67"
+        assert parser.start == 7
+        assert len(parser.buf) == 10
+
+        # Triggers compaction (10 + 7 > 16) while pending bytes (10) fit.
+        assert parser.feed(b"890][ab") == [b"67890"]
+        assert parser.remaining == b"[ab"
+        assert parser.start == 7
+        assert len(parser.buf) == 10
+
+        # Completing the remaining frame reclaims the buffer completely.
+        assert parser.feed(b"c]") == [b"abc"]
+        assert parser.remaining == b""
+        assert len(parser.buf) == 0
+        assert parser.start == 0
+
+    @mark.parametrize(
+        "framing",
+        [SquareFraming(), SLIPFraming(), BinaryLengthFraming()],
+    )
+    def test_reclaims_buffer_after_full_consumption(self, framing: Framing) -> None:
+        parser = FramingParser(framing)
+        payload = framing.encode(b"x" * 1024)
+        assert parser.feed(payload) == [b"x" * 1024]
+        assert len(parser.buf) == 0
+        assert parser.start == 0
+        assert parser.remaining == b""
 
     def test_reset(self, parser: FramingParser) -> None:
         parser.feed(b"[test]")
