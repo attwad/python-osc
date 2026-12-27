@@ -95,10 +95,15 @@ if OscMessage.dgram_is_message(raw_bytes):
     except ParseError as err:
         print(f"Invalid OSC message: {err}")
     else:
-        print(msg.address, msg.params)
+        print(msg.address, msg.type_tag, msg.params)
         for param in msg:
             print("  arg:", param)
 ```
+
+To protect against malicious or corrupted deeply nested payloads,
+{class}`~pythonosc.osc_message.OscMessage` limits OSC array (`[...]`) nesting
+depth to {data}`~pythonosc.osc_message.MAX_ARRAY_DEPTH` (64) and raises
+{exc}`~pythonosc.osc_message.ParseError` if exceeded.
 
 See `examples/osc_message.py` for a complete runnable script.
 

@@ -1,6 +1,5 @@
 import logging
 from collections.abc import Iterator
-from typing import Any
 
 from pythonosc import osc_message
 from pythonosc.parsing import ntp, osc_types
@@ -47,6 +46,13 @@ class OscBundle:
         # Get the contents as a list of OscBundle and OscMessage.
         self._contents = self._parse_contents(index, _depth)
 
+    def __repr__(self) -> str:
+        return (
+            f"{type(self).__name__}("
+            f"timetag={self._timetag!r}, "
+            f"num_contents={len(self._contents)})"
+        )
+
     def _parse_contents(
         self, index: int, _depth: int = 0
     ) -> list["OscBundle | osc_message.OscMessage"]:
@@ -57,7 +63,7 @@ class OscBundle:
             # The size is an int32 representing the number of 8-bit bytes in the
             # contents, and will always be a multiple of 4. The contents are either
             # an OSC Message or an OSC Bundle.
-            while self._dgram[index:]:
+            while index < len(self._dgram):
                 # Get the sub content size.
                 content_size, index = osc_types.get_int(self._dgram, index)
                 if content_size <= 0 or content_size % 4:
@@ -117,10 +123,10 @@ class OscBundle:
         """Returns the datagram from which this bundle was built."""
         return self._dgram
 
-    def content(self, index: int) -> Any:
+    def content(self, index: int) -> "OscBundle | osc_message.OscMessage":
         """Returns the bundle's content 0-indexed."""
         return self._contents[index]
 
-    def __iter__(self) -> Iterator[Any]:
+    def __iter__(self) -> Iterator["OscBundle | osc_message.OscMessage"]:
         """Returns an iterator over the bundle's content."""
         return iter(self._contents)

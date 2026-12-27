@@ -207,77 +207,77 @@ class OscMessageBuilder:
             raise BuildError(
                 f"OSC addresses must start with '/', got: {self._address!r}"
             )
-        dgram = b""
+        parts: list[bytes] = []
         try:
             # Write the address.
-            dgram += osc_types.write_string(self._address)
+            parts.append(osc_types.write_string(self._address))
             if not self._args:
-                dgram += osc_types.write_string(",")
-                return osc_message.OscMessage(dgram)
+                parts.append(osc_types.write_string(","))
+                return osc_message.OscMessage(b"".join(parts))
 
             # Write the parameters.
-            arg_types = "".join([arg[0] for arg in self._args])
-            dgram += osc_types.write_string(f",{arg_types}")
+            arg_types = "".join(arg[0] for arg in self._args)
+            parts.append(osc_types.write_string(f",{arg_types}"))
             for arg_type, value in self._args:
                 if arg_type in (self.ARG_TYPE_STRING, self.ARG_TYPE_SYMBOL):
                     if not isinstance(value, str):
                         raise osc_types.BuildError(
                             f"Expected str for OSC string argument, got {type(value).__name__}"
                         )
-                    dgram += osc_types.write_string(value)
+                    parts.append(osc_types.write_string(value))
                 elif arg_type == self.ARG_TYPE_CHAR:
                     if not isinstance(value, str):
                         raise osc_types.BuildError(
                             f"Expected str for OSC char argument, got {type(value).__name__}"
                         )
-                    dgram += osc_types.write_char(value)
+                    parts.append(osc_types.write_char(value))
                 elif arg_type == self.ARG_TYPE_INT:
                     if not isinstance(value, int):
                         raise osc_types.BuildError(
                             f"Expected int for OSC int32 argument, got {type(value).__name__}"
                         )
-                    dgram += osc_types.write_int(value)
+                    parts.append(osc_types.write_int(value))
                 elif arg_type == self.ARG_TYPE_INT64:
                     if not isinstance(value, int):
                         raise osc_types.BuildError(
                             f"Expected int for OSC int64 argument, got {type(value).__name__}"
                         )
-                    dgram += osc_types.write_int64(value)
+                    parts.append(osc_types.write_int64(value))
                 elif arg_type == self.ARG_TYPE_FLOAT:
                     if not isinstance(value, (int, float)):
                         raise osc_types.BuildError(
                             f"Expected float for OSC float32 argument, got {type(value).__name__}"
                         )
-                    dgram += osc_types.write_float(value)
+                    parts.append(osc_types.write_float(value))
                 elif arg_type == self.ARG_TYPE_DOUBLE:
                     if not isinstance(value, (int, float)):
                         raise osc_types.BuildError(
                             f"Expected float for OSC float64 argument, got {type(value).__name__}"
                         )
-                    dgram += osc_types.write_double(value)
+                    parts.append(osc_types.write_double(value))
                 elif arg_type == self.ARG_TYPE_BLOB:
                     if not isinstance(value, (bytes, bytearray, memoryview)):
                         raise osc_types.BuildError(
                             f"Expected bytes-like object for OSC blob argument, got {type(value).__name__}"
                         )
-                    dgram += osc_types.write_blob(value)
+                    parts.append(osc_types.write_blob(value))
                 elif arg_type == self.ARG_TYPE_RGBA:
                     if not isinstance(value, int):
                         raise osc_types.BuildError(
                             f"Expected int for OSC RGBA argument, got {type(value).__name__}"
                         )
-                    dgram += osc_types.write_rgba(value)
+                    parts.append(osc_types.write_rgba(value))
                 elif arg_type == self.ARG_TYPE_MIDI:
                     if not _is_midi_packet(value):
                         raise osc_types.BuildError(
                             "Expected 4-tuple of byte integers (0..255) for OSC MIDI argument"
                         )
-                    dgram += osc_types.write_midi(value)
+                    parts.append(osc_types.write_midi(value))
                 elif arg_type == self.ARG_TYPE_TIMETAG:
                     if isinstance(
                         value, (ntp.Timestamp, datetime, int, float)
                     ) or _is_timetag_tuple(value):
-                        dgram += osc_types.write_timetag(value)
+                        parts.append(osc_types.write_timetag(value))
                     else:
                         raise osc_types.BuildError(
                             f"Expected timetag value for OSC timetag argument, got {type(value).__name__}"
@@ -294,7 +294,7 @@ class OscMessageBuilder:
                 else:
                     raise BuildError(f"Incorrect parameter type found {arg_type}")
 
-            return osc_message.OscMessage(dgram)
+            return osc_message.OscMessage(b"".join(parts))
         except osc_types.BuildError as be:
             raise BuildError(f"Could not build the message: {be}") from be
 

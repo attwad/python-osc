@@ -159,11 +159,15 @@ class TestOscBundle(unittest.TestCase):
         current = bundle
         for _ in range(osc_bundle.MAX_BUNDLE_DEPTH - 1):
             self.assertEqual(1, current.num_contents)
-            current = current.content(0)
-            self.assertIsInstance(current, osc_bundle.OscBundle)
+            child = current.content(0)
+            self.assertIsInstance(child, osc_bundle.OscBundle)
+            assert isinstance(child, osc_bundle.OscBundle)
+            current = child
         self.assertEqual(1, current.num_contents)
-        self.assertIsInstance(current.content(0), osc_message.OscMessage)
-        self.assertEqual("/a", current.content(0).address)
+        leaf = current.content(0)
+        self.assertIsInstance(leaf, osc_message.OscMessage)
+        assert isinstance(leaf, osc_message.OscMessage)
+        self.assertEqual("/a", leaf.address)
 
     def test_nested_bundle_exceeding_max_depth_raises_parse_error(self):
         for depth in (osc_bundle.MAX_BUNDLE_DEPTH + 1, 1200):
@@ -197,6 +201,18 @@ class TestOscBundle(unittest.TestCase):
                 dgram = b"#bundle\x00" + struct.pack(">II", seconds, fraction)
                 bundle = osc_bundle.OscBundle(dgram)
                 self.assertEqual(ntp.Timestamp(seconds, fraction), bundle.timetag)
+
+    def test_repr(self):
+        empty = osc_bundle.OscBundle(_DGRAM_EMPTY_BUNDLE)
+        self.assertEqual(
+            "OscBundle(timetag=Timestamp(seconds=0, fraction=1), num_contents=0)",
+            repr(empty),
+        )
+        two = osc_bundle.OscBundle(_DGRAM_TWO_MESSAGES_IN_BUNDLE)
+        self.assertEqual(
+            "OscBundle(timetag=Timestamp(seconds=0, fraction=1), num_contents=2)",
+            repr(two),
+        )
 
 
 if __name__ == "__main__":

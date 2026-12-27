@@ -5,7 +5,7 @@ It lets you access easily to OscMessage and OscBundle instances in the packet.
 
 import time
 from collections.abc import Iterator
-from typing import Any, NamedTuple, Self
+from typing import NamedTuple, Self
 
 from pythonosc import osc_bundle, osc_message
 from pythonosc.parsing import ntp, osc_types
@@ -48,6 +48,11 @@ class ParseError(Exception):
     """Base error thrown when a packet could not be parsed."""
 
 
+def _bundle_exec_time(timestamp: float, now: float) -> float:
+    """Returns the effective execution time for a bundle relative to ``now``."""
+    return now if timestamp == osc_types.IMMEDIATELY or timestamp < now else timestamp
+
+
 def _timed_msg_of_bundle(
     bundle: osc_bundle.OscBundle,
     now: float,
@@ -57,22 +62,24 @@ def _timed_msg_of_bundle(
     if max_depth <= 0:
         raise ParseError(f"Bundle nesting depth exceeds maximum of {max_depth}")
     msgs: list[TimedMessage] = []
-    stack: list[tuple[Iterator[Any], float, ntp.Timestamp, int]] = [
-        (iter(bundle), bundle.timestamp, bundle.timetag, 0)
-    ]
+    root_exec_time = _bundle_exec_time(bundle.timestamp, now)
+    stack: list[
+        tuple[
+            Iterator[osc_bundle.OscBundle | osc_message.OscMessage],
+            float,
+            float,
+            ntp.Timestamp,
+            int,
+        ]
+    ] = [(iter(bundle), root_exec_time, bundle.timestamp, bundle.timetag, 0)]
     while stack:
-        contents_iter, timestamp, timetag, depth = stack[-1]
+        contents_iter, exec_time, timestamp, timetag, depth = stack[-1]
         try:
             content = next(contents_iter)
         except StopIteration:
             stack.pop()
             continue
-        if type(content) is osc_message.OscMessage:
-            exec_time = (
-                now
-                if timestamp == osc_types.IMMEDIATELY or timestamp < now
-                else timestamp
-            )
+        if isinstance(content, osc_message.OscMessage):
             msgs.append(
                 TimedMessage(
                     exec_time,
@@ -85,8 +92,18 @@ def _timed_msg_of_bundle(
             next_depth = depth + 1
             if next_depth >= max_depth:
                 raise ParseError(f"Bundle nesting depth exceeds maximum of {max_depth}")
+            child_exec_time = max(
+                exec_time,
+                _bundle_exec_time(content.timestamp, now),
+            )
             stack.append(
-                (iter(content), content.timestamp, content.timetag, next_depth)
+                (
+                    iter(content),
+                    child_exec_time,
+                    content.timestamp,
+                    content.timetag,
+                    next_depth,
+                )
             )
     return msgs
 
