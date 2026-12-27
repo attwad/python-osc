@@ -6,7 +6,7 @@ build-backend = "uv_build"
 name = "python-osc"
 version = "2.0.1"
 description = "Open Sound Control server and client implementations in pure Python"
-readme = "README.rst"
+readme = "README.md"
 requires-python = ">=3.11"
 license = { file = "LICENSE.txt" }
 authors = [
@@ -30,6 +30,7 @@ dependencies = []
 
 [project.urls]
 Repository = "https://github.com/attwad/python-osc"
+Documentation = "https://python-osc.readthedocs.io/"
 Changelog = "https://github.com/attwad/python-osc/releases"
 
 [dependency-groups]
