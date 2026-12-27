@@ -329,6 +329,38 @@ class TestFloat(unittest.TestCase):
         dgram = b"\x00" * 2
         self.assertEqual((0, 4), osc_types.get_float(dgram, 0))
 
+    def test_get_float_pads_reaktor_short_floats(self):
+        cases = [
+            (b"?", 0, 0.5, 4),
+            (b"?\x80", 0, 1.0, 4),
+            (b"?\x80\x01", 0, 1.0 + 2**-15, 4),
+            (b"skip?", 4, 0.5, 8),
+            (b"skip?\x80", 4, 1.0, 8),
+            (b"skip?\x80\x01", 4, 1.0 + 2**-15, 8),
+        ]
+
+        for dgram, start_index, expected_val, expected_index in cases:
+            with self.subTest(dgram=dgram, start_index=start_index):
+                val, index = osc_types.get_float(dgram, start_index)
+                self.assertEqual(expected_val, val)
+                self.assertEqual(expected_index, index)
+
+    def test_get_float_raises_at_or_past_eof(self):
+        cases = [
+            (b"", 0),
+            (b"", 1),
+            (b"?\x80\x00\x00", 4),
+            (b"?\x80\x00\x00", 5),
+            (b"?\x80\x00\x00", 10),
+        ]
+
+        for dgram, start_index in cases:
+            with (
+                self.subTest(dgram=dgram, start_index=start_index),
+                self.assertRaisesRegex(osc_types.ParseError, "Datagram is too short"),
+            ):
+                osc_types.get_float(dgram, start_index)
+
 
 class TestDouble(unittest.TestCase):
     def test_get_double(self):
@@ -446,6 +478,23 @@ class TestBuildMethods(unittest.TestCase):
 
     def test_string_raises(self):
         self.assertRaises(osc_types.BuildError, osc_types.write_string, 123)
+
+    def test_string_rejects_embedded_nul(self):
+        cases = [
+            "\x00",
+            "\x00abc",
+            "a\x00b",
+            "abc\x00",
+            "a\x00b\x00",
+            "café\x00🎵",
+        ]
+
+        for val in cases:
+            with (
+                self.subTest(val=val),
+                self.assertRaises(osc_types.BuildError),
+            ):
+                osc_types.write_string(val)
 
     def test_int(self):
         self.assertEqual(b"\x00\x00\x00\x00", osc_types.write_int(0))

@@ -38,12 +38,14 @@ def write_string(val: str) -> bytes:
     """Returns the OSC string equivalent of the given python string.
 
     Raises:
-        BuildError: If the string could not be encoded.
+        BuildError: If the string could not be encoded or contains a NUL character.
     """
     try:
         dgram = val.encode("utf-8")  # Default, but better be explicit.
     except (UnicodeEncodeError, AttributeError) as e:
         raise BuildError(f"Incorrect string, could not encode {e}") from e
+    if b"\x00" in dgram:
+        raise BuildError("OSC strings cannot contain NUL characters")
     diff = _STRING_DGRAM_PAD - (len(dgram) % _STRING_DGRAM_PAD)
     dgram += b"\x00" * diff
     return dgram
@@ -278,11 +280,14 @@ def get_float(dgram: bytes, start_index: int) -> tuple[float, int]:
     try:
         if start_index < 0:
             raise ParseError("start_index < 0")
-        if len(dgram[start_index:]) < _FLOAT_DGRAM_LEN:
+        remaining = len(dgram) - start_index
+        if remaining <= 0:
+            raise ParseError("Datagram is too short")
+        if remaining < _FLOAT_DGRAM_LEN:
             # Noticed that Reaktor doesn't send the last bunch of \x00 needed to make
             # the float representation complete in some cases, thus we pad here to
             # account for that.
-            dgram = dgram + b"\x00" * (_FLOAT_DGRAM_LEN - len(dgram[start_index:]))
+            dgram = dgram + b"\x00" * (_FLOAT_DGRAM_LEN - remaining)
         return (
             struct.unpack(">f", dgram[start_index : start_index + _FLOAT_DGRAM_LEN])[0],
             start_index + _FLOAT_DGRAM_LEN,
