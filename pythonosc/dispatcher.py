@@ -8,6 +8,7 @@ import re
 import threading
 import time
 from collections.abc import Callable, Coroutine, Generator
+from dataclasses import dataclass
 from typing import (
     Any,
     AnyStr,
@@ -17,6 +18,27 @@ from typing import (
 from pythonosc import osc_packet
 from pythonosc.osc_message import OscMessage
 from pythonosc.osc_message_builder import ArgValue
+from pythonosc.parsing import ntp
+
+
+@dataclass(frozen=True, slots=True)
+class MessageContext:
+    """Metadata associated with a dispatched OSC message.
+
+    Attributes:
+        client_address: ``(host, port)`` tuple of the sender.
+        timetag: Exact 64-bit NTP :class:`~pythonosc.parsing.ntp.Timestamp`
+            ``(seconds, fraction)`` of the enclosing OSC bundle, or ``None``
+            if the message was not received inside an OSC bundle.
+            ``Timestamp(0, 1)`` represents OSC "immediately".
+        timestamp: Raw bundle timestamp in seconds since the Unix epoch (or
+            ``osc_types.IMMEDIATELY`` / ``0``), or ``None`` if the message was
+            not received inside an OSC bundle.
+    """
+
+    client_address: tuple[str, int]
+    timetag: ntp.Timestamp | None = None
+    timestamp: float | None = None
 
 
 @functools.lru_cache(maxsize=1024)
@@ -86,16 +108,24 @@ class Handler:
         _callback: Callable,
         _args: Any | list[Any],
         _needs_reply_address: bool = False,
+        _needs_context: bool = False,
     ) -> None:
         """
         Args:
             _callback: Function that is called when handler is invoked.
             _args: Fixed arguments passed to the callback function.
             _needs_reply_address: Whether the client's IP address shall be passed as an argument or not.
+            _needs_context: Whether a :class:`MessageContext` shall be passed as the first argument.
+
+        Raises:
+            ValueError: If both ``_needs_reply_address`` and ``_needs_context`` are ``True``.
         """
+        if _needs_reply_address and _needs_context:
+            raise ValueError("Cannot set both needs_reply_address and needs_context")
         self.callback = _callback
         self.args = _args
         self.needs_reply_address = _needs_reply_address
+        self.needs_context = _needs_context
 
     # needed for test module
     def __eq__(self, other: Any) -> bool:
@@ -104,20 +134,38 @@ class Handler:
             and self.callback == other.callback
             and self.args == other.args
             and self.needs_reply_address == other.needs_reply_address
+            and self.needs_context == other.needs_context
         )
 
     def invoke(
-        self, client_address: tuple[str, int], message: OscMessage
+        self,
+        client_address: tuple[str, int],
+        message: OscMessage,
+        *,
+        timetag: ntp.Timestamp | None = None,
+        timestamp: float | None = None,
     ) -> AnyStr | tuple[AnyStr, ArgValue] | None:
         """Invokes the associated callback function
 
         Args:
             client_address: Address match that causes the invocation
             message: Message causing invocation
+            timetag: Exact 64-bit NTP timetag of the enclosing bundle, or ``None``.
+            timestamp: Raw bundle timestamp as Unix-epoch float (or ``0``), or ``None``.
         Returns:
             The result of the handler function can be None, a string OSC address, or a tuple of the OSC address
             and arguments.
         """
+        if self.needs_context:
+            context = MessageContext(
+                client_address=client_address,
+                timetag=timetag,
+                timestamp=timestamp,
+            )
+            if self.args:
+                return self.callback(context, message.address, self.args, *message)
+            else:
+                return self.callback(context, message.address, *message)
         if self.needs_reply_address:
             if self.args:
                 return self.callback(
@@ -132,7 +180,12 @@ class Handler:
                 return self.callback(message.address, *message)
 
     async def async_invoke(
-        self, client_address: tuple[str, int], message: OscMessage
+        self,
+        client_address: tuple[str, int],
+        message: OscMessage,
+        *,
+        timetag: ntp.Timestamp | None = None,
+        timestamp: float | None = None,
     ) -> AnyStr | tuple[AnyStr, ArgValue] | None:
         """Invokes the associated callback function (asynchronously)
 
@@ -141,11 +194,18 @@ class Handler:
         Args:
             client_address: Address match that causes the invocation
             message: Message causing invocation
+            timetag: Exact 64-bit NTP timetag of the enclosing bundle, or ``None``.
+            timestamp: Raw bundle timestamp as Unix-epoch float (or ``0``), or ``None``.
         Returns:
             The result of the handler function can be None, a string OSC address, or a tuple of the OSC address
             and arguments.
         """
-        result: Any = self.invoke(client_address, message)
+        result: Any = self.invoke(
+            client_address,
+            message,
+            timetag=timetag,
+            timestamp=timestamp,
+        )
         # iscoroutinefunction() is False for an object with an async __call__ method
         # and for a function that returns a coroutine, so check the result.
         if isinstance(result, Coroutine):
@@ -186,6 +246,7 @@ class Dispatcher:
         handler: Callable,
         *args: Any | list[Any],
         needs_reply_address: bool = False,
+        needs_context: bool = False,
     ) -> Handler:
         """Map an address to a handler
 
@@ -197,6 +258,8 @@ class Dispatcher:
             def some_cb(address: str, fixed_args: List[Any], *osc_args: ArgValue) -> Union[None, str, Tuple[str, ArgValue]]: ...
             def some_cb(client_address: Tuple[str, int], address: str, *osc_args: ArgValue) -> Union[None, str, Tuple[str, ArgValue]]: ...
             def some_cb(client_address: Tuple[str, int], address: str, fixed_args: List[Any], *osc_args: ArgValue) -> Union[None, str, Tuple[str, ArgValue]]: ...
+            def some_cb(context: MessageContext, address: str, *osc_args: ArgValue) -> Union[None, str, Tuple[str, ArgValue]]: ...
+            def some_cb(context: MessageContext, address: str, fixed_args: List[Any], *osc_args: ArgValue) -> Union[None, str, Tuple[str, ArgValue]]: ...
 
         Each variadic OSC argument is a single ArgValue, not a list of all arguments.
         Any fixed arguments passed to map() are collected into the separate fixed_args list.
@@ -208,18 +271,24 @@ class Dispatcher:
         Args:
             address: Address to be mapped
             handler: Callback function that will be called as the handler for the given address
-            *args: Fixed arguements that will be passed to the callback function
+            *args: Fixed arguments that will be passed to the callback function
             needs_reply_address: Whether the IP address from which the message originated from shall be passed as
                 an argument to the handler callback
+            needs_context: Whether a :class:`MessageContext` (containing ``client_address``,
+                the enclosing bundle's 64-bit NTP ``timetag``, and ``timestamp``) shall be passed
+                as the first argument to the handler callback. Cannot be combined with
+                ``needs_reply_address=True``.
 
         Returns:
             The handler object that will be invoked should the given address match
 
+        Raises:
+            ValueError: If both ``needs_reply_address`` and ``needs_context`` are ``True``.
         """
         # TODO: Check the spec:
         # http://opensoundcontrol.org/spec-1_0
         # regarding multiple mappings
-        handlerobj = Handler(handler, list(args), needs_reply_address)
+        handlerobj = Handler(handler, list(args), needs_reply_address, needs_context)
         with self._lock:
             self._map[address].append(handlerobj)
             self._mappings_snapshot = None
@@ -242,6 +311,7 @@ class Dispatcher:
         handler: Callable,
         *args: Any | list[Any],
         needs_reply_address: bool = False,
+        needs_context: bool = False,
     ) -> None:
         """Remove an already mapped handler from an address
 
@@ -253,10 +323,19 @@ class Dispatcher:
                 handlers after the osc messages arguments if any.
             needs_reply_address: True if the handler function needs the
                 originating client address passed (as the first argument).
+            needs_context: True if the handler function needs a
+                :class:`MessageContext` passed as the first argument.
         """
         pass
 
-    def unmap(self, address, handler, *args, needs_reply_address=False):
+    def unmap(
+        self,
+        address,
+        handler,
+        *args,
+        needs_reply_address=False,
+        needs_context=False,
+    ):
         with self._lock:
             handlers = self._map.get(address)
             if not handlers:
@@ -267,7 +346,9 @@ class Dispatcher:
                 if isinstance(handler, Handler):
                     handlers.remove(handler)
                 else:
-                    handlers.remove(Handler(handler, list(args), needs_reply_address))
+                    handlers.remove(
+                        Handler(handler, list(args), needs_reply_address, needs_context)
+                    )
             except ValueError as e:
                 if str(e) == "list.remove(x): x not in list":
                     raise ValueError(
@@ -343,7 +424,12 @@ class Dispatcher:
                 if self._strict_timing and timed_msg.time > now:
                     time.sleep(timed_msg.time - now)
                 for handler in handlers:
-                    result = handler.invoke(client_address, timed_msg.message)
+                    result = handler.invoke(
+                        client_address,
+                        timed_msg.message,
+                        timetag=timed_msg.timetag,
+                        timestamp=timed_msg.timestamp,
+                    )
                     if result is not None:
                         results.append(result)
         except osc_packet.ParseError:
@@ -384,7 +470,10 @@ class Dispatcher:
                     await asyncio.sleep(timed_msg.time - now)
                 for handler in handlers:
                     result = await handler.async_invoke(
-                        client_address, timed_msg.message
+                        client_address,
+                        timed_msg.message,
+                        timetag=timed_msg.timetag,
+                        timestamp=timed_msg.timestamp,
                     )
                     if result is not None:
                         results.append(result)
@@ -393,7 +482,10 @@ class Dispatcher:
         return results
 
     def set_default_handler(
-        self, handler: Callable | None, needs_reply_address: bool = False
+        self,
+        handler: Callable | None,
+        needs_reply_address: bool = False,
+        needs_context: bool = False,
     ) -> None:
         """Sets the default handler
 
@@ -402,8 +494,16 @@ class Dispatcher:
         Args:
             handler: Callback function to handle unmapped requests
             needs_reply_address: Whether the callback shall be passed the client address
+            needs_context: Whether the callback shall be passed a :class:`MessageContext`
+                as the first argument. Cannot be combined with ``needs_reply_address=True``.
+
+        Raises:
+            ValueError: If both ``needs_reply_address`` and ``needs_context`` are ``True``.
         """
+        default_handler = (
+            None
+            if handler is None
+            else Handler(handler, [], needs_reply_address, needs_context)
+        )
         with self._lock:
-            self._default_handler = (
-                None if (handler is None) else Handler(handler, [], needs_reply_address)
-            )
+            self._default_handler = default_handler

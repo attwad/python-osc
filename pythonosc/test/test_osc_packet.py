@@ -1,6 +1,10 @@
+import struct
+import time
 import unittest
 
 from pythonosc import osc_bundle, osc_message, osc_packet
+from pythonosc.osc_message_builder import build_msg
+from pythonosc.parsing import ntp, osc_types
 
 _DGRAM_TWO_MESSAGES_IN_BUNDLE = (
     b"#bundle\x00"
@@ -140,6 +144,71 @@ class TestOscPacket(unittest.TestCase):
         self.assertEqual(
             ["/first", "/mid", "/last"], [m.message.address for m in ordered]
         )
+
+    def test_standalone_message_timetag_and_unpacking(self):
+        msg = build_msg("/solo", 42)
+        packet = osc_packet.OscPacket(msg.dgram)
+        self.assertEqual(1, len(packet.messages))
+        timed_msg = packet.messages[0]
+        self.assertEqual(2, len(timed_msg))
+        exec_time, unpacked_msg = timed_msg
+        self.assertEqual(timed_msg.time, exec_time)
+        self.assertEqual("/solo", unpacked_msg.address)
+        self.assertIsNone(timed_msg.timetag)
+        self.assertIsNone(timed_msg.timestamp)
+
+    def test_immediate_bundle_preserves_timetag(self):
+        packet = osc_packet.OscPacket(_DGRAM_TWO_MESSAGES_IN_BUNDLE)
+        self.assertEqual(2, len(packet.messages))
+        for timed_msg in packet.messages:
+            self.assertEqual(ntp.Timestamp(0, 1), timed_msg.timetag)
+            self.assertEqual(osc_types.IMMEDIATELY, timed_msg.timestamp)
+
+    def test_past_and_relative_bundle_timetag_preserved_while_executing_now(self):
+        msg = build_msg("/imu", 1.0).dgram
+        # Relative uptime NTP timetag: 1 second + 0x80000001 fractional ticks.
+        raw_bundle = (
+            b"#bundle\x00"
+            + struct.pack(">II", 1, 0x80000001)
+            + struct.pack(">i", len(msg))
+            + msg
+        )
+        before = time.time()
+        packet = osc_packet.OscPacket(raw_bundle)
+        after = time.time()
+
+        self.assertEqual(1, len(packet.messages))
+        timed_msg = packet.messages[0]
+        # Execution time is clamped to "now" per OSC 1.0 temporal semantics.
+        self.assertGreaterEqual(timed_msg.time, before)
+        self.assertLessEqual(timed_msg.time, after)
+        # Original 64-bit NTP timetag and raw bundle timestamp are preserved.
+        self.assertEqual(ntp.Timestamp(1, 0x80000001), timed_msg.timetag)
+        expected_bundle = osc_bundle.OscBundle(raw_bundle)
+        self.assertEqual(expected_bundle.timestamp, timed_msg.timestamp)
+
+    def test_nested_bundles_preserve_enclosing_bundle_timetags(self):
+        inner_msg = build_msg("/inner").dgram
+        outer_msg = build_msg("/outer").dgram
+        inner_bundle = (
+            b"#bundle\x00"
+            + struct.pack(">II", 20, 0x40000000)
+            + struct.pack(">i", len(inner_msg))
+            + inner_msg
+        )
+        outer_bundle = (
+            b"#bundle\x00"
+            + struct.pack(">II", 10, 0x20000000)
+            + struct.pack(">i", len(outer_msg))
+            + outer_msg
+            + struct.pack(">i", len(inner_bundle))
+            + inner_bundle
+        )
+
+        packet = osc_packet.OscPacket(outer_bundle)
+        by_addr = {tm.message.address: tm for tm in packet.messages}
+        self.assertEqual(ntp.Timestamp(10, 0x20000000), by_addr["/outer"].timetag)
+        self.assertEqual(ntp.Timestamp(20, 0x40000000), by_addr["/inner"].timetag)
 
 
 if __name__ == "__main__":

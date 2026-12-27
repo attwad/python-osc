@@ -3,7 +3,7 @@ from collections.abc import Iterator
 from typing import Any
 
 from pythonosc import osc_message
-from pythonosc.parsing import osc_types
+from pythonosc.parsing import ntp, osc_types
 
 _BUNDLE_PREFIX = b"#bundle\x00"
 #: Maximum allowed nesting depth for recursive OSC bundles.
@@ -39,6 +39,8 @@ class OscBundle:
         self._dgram = dgram
         index = len(_BUNDLE_PREFIX)
         try:
+            raw_timetag, _ = osc_types.get_uint64(self._dgram, index)
+            self._timetag = ntp.parse_timestamp(raw_timetag)
             self._timestamp, index = osc_types.get_date(self._dgram, index)
         except osc_types.ParseError as pe:
             raise ParseError(f"Could not get the date from the datagram: {pe}") from pe
@@ -89,6 +91,16 @@ class OscBundle:
     def timestamp(self) -> float:
         """Returns the timestamp associated with this bundle."""
         return self._timestamp
+
+    @property
+    def timetag(self) -> ntp.Timestamp:
+        """Returns the 64-bit NTP timetag ``(seconds, fraction)`` of this bundle.
+
+        Per the OSC 1.0 specification, ``seconds`` is the 32-bit unsigned count
+        since January 1, 1900 UTC and ``fraction`` is the 32-bit fractional
+        second. ``Timestamp(0, 1)`` represents OSC "immediately".
+        """
+        return self._timetag
 
     @property
     def num_contents(self) -> int:
