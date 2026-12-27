@@ -142,7 +142,9 @@ class SimpleTCPClient(TCPClient):
         msg = build_msg(address, value)
         return self.send(msg)
 
-    def get_messages(self, timeout: float | None = None) -> Generator:
+    def get_messages(
+        self, timeout: float | None = None
+    ) -> Generator[OscMessage, None, None]:
         r = self.receive(timeout)
         while r:
             for m in r:
@@ -297,7 +299,9 @@ class AsyncSimpleTCPClient(AsyncTCPClient):
         msg = build_msg(address, value)
         return await self.send(msg)
 
-    async def get_messages(self, timeout: float | None = None) -> AsyncGenerator:
+    async def get_messages(
+        self, timeout: float | None = None
+    ) -> AsyncGenerator[OscMessage, None]:
         r = await self.receive(timeout)
         while r:
             for m in r:

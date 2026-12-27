@@ -38,7 +38,7 @@ def parse_timestamp(timestamp: int) -> Timestamp:
 def ntp_to_system_time(timestamp: bytes) -> float:
     """Convert a NTP timestamp to system time in seconds."""
     try:
-        ts = struct.unpack(">Q", timestamp)[0]
+        ts: int = struct.unpack(">Q", timestamp)[0]
     except Exception as e:
         raise NtpError(e) from e
     return ts * _NTP_TIMESTAMP_TO_SECONDS - _NTP_DELTA
