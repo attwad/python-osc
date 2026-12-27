@@ -1,6 +1,6 @@
 """OSC message codecs for different framing strategies."""
 
-from abc import ABCMeta, abstractmethod
+from abc import ABC, abstractmethod
 from struct import pack, unpack_from
 
 from pythonosc.parsing.slip import (
@@ -14,7 +14,7 @@ from pythonosc.parsing.slip import (
 )
 
 
-class Framing(metaclass=ABCMeta):
+class Framing(ABC):
     """Base class for OSC stream framing strategies."""
 
     @abstractmethod
@@ -58,16 +58,10 @@ class SLIPFraming(Framing):
         pos = start
         messages = []
 
-        scan = start
-        while (end := buf.find(END, scan)) >= 0:
-            if end > scan:
-                messages.append(slip_decode(bytes(buf[scan:end])))
-                pos = end + len(END)
-            scan = end + len(END)
-
-        # Consume trailing delimiters, but retain an incomplete packet.
-        if scan == len(buf):
-            pos = scan
+        while (end := buf.find(END, pos)) >= 0:
+            if end > pos:
+                messages.append(slip_decode(bytes(buf[pos:end])))
+            pos = end + len(END)
 
         return messages, pos - start
 
@@ -111,12 +105,19 @@ class FramingParser:
 
     Args:
         framing: Strategy used to decode buffered stream data.
-        max_buffer_size: Maximum size of the internal buffer.
+        max_buffer_size: Maximum size of the internal buffer (must be a positive integer).
+
+    Raises:
+        ValueError: If ``max_buffer_size`` is a ``bool`` or less than or equal to zero.
     """
 
     __slots__ = ("buf", "framing", "max_buffer_size", "start")
 
     def __init__(self, framing: Framing, max_buffer_size: int = 1048576) -> None:
+        if isinstance(max_buffer_size, bool) or max_buffer_size <= 0:
+            raise ValueError(
+                f"max_buffer_size must be a positive integer, got {max_buffer_size!r}"
+            )
         self.buf = bytearray()
         self.start = 0
         self.framing = framing
