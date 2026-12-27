@@ -95,6 +95,33 @@ which OSC arguments the address accepts.
 The `Dispatcher.map` method returns a `Handler` object, which can be used to
 remove the mapping from the dispatcher.
 
+## Address Pattern Matching
+
+Incoming OSC message addresses can use OSC 1.0 pattern operators (`*`, `?`,
+`[...]`, `[!...]`, `{a,b}`) as well as the OSC 1.1 `//` (double-slash) operator
+to match registered routes:
+
+- `*` matches zero or more characters within a single address part (does not
+  cross `/`).
+- `?` matches any single character within an address part (not `/`).
+- `[...]` and `[!...]` match (or negate) a character set or range within an
+  address part.
+- `{a,b}` matches any of the comma-separated alternatives within an address
+  part.
+- `//` (OSC 1.1) matches zero or more OSC containers separated by `/`
+  (XPath descendant-or-self semantics):
+  - `//foo` matches `/foo`, `/a/foo`, and `/a/b/c/foo` (but not `/xfoo` or
+    `/foo/bar`).
+  - `/a//b` matches `/a/b`, `/a/x/b`, and `/a/x/y/b` (but not `/ab` or
+    `/a/b/c`).
+  - `//` can be repeated (e.g., `/a//b//c`) and combined with other operators
+    (e.g., `//vol*`, `//*`).
+  - Consecutive slashes (`///`) collapse to `//`.
+
+Malformed address patterns (such as an unclosed `[` or `{`, an empty `[]`, or
+`/` inside `[...]` or `{...}`) match no handlers — neither wildcard mappings nor
+the default handler are invoked.
+
 ## Unmapping
 
 A mapping can be undone with the `Dispatcher.unmap` method, which takes an
