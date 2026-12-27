@@ -62,37 +62,72 @@ def _compile_address_pattern(address_pattern: str) -> re.Pattern[str] | None:
             if i < len(address_pattern) and address_pattern[i] == "!":
                 pattern += "^"
                 i += 1
+            set_start = i
+            can_start_range = False
+            expecting_range_end = False
             while i < len(address_pattern) and address_pattern[i] != "]":
-                if address_pattern[i] in r"\^$.|()+*?":
-                    pattern += "\\"
-                pattern += address_pattern[i]
+                char = address_pattern[i]
+                if char == "/":
+                    return None
+                if expecting_range_end:
+                    if char in r"\^$.|()+*?[-&~":
+                        pattern += "\\"
+                    pattern += char
+                    expecting_range_end = False
+                    can_start_range = False
+                elif (
+                    char == "-"
+                    and can_start_range
+                    and i + 1 < len(address_pattern)
+                    and address_pattern[i + 1] != "]"
+                ):
+                    pattern += "-"
+                    expecting_range_end = True
+                    can_start_range = False
+                else:
+                    if char in r"\^$.|()+*?[-&~":
+                        pattern += "\\"
+                    pattern += char
+                    can_start_range = True
                 i += 1
+            if i >= len(address_pattern) or i == set_start:
+                return None
             pattern += "]"
         elif c == "{":
             pattern += "("
             i += 1
             while i < len(address_pattern) and address_pattern[i] != "}":
                 char = address_pattern[i]
+                if char == "/":
+                    return None
                 if char == ",":
                     pattern += "|"
-                elif char in r"\^$.|()[]+*?":
+                elif char in r"\^$.|()[]+*?{":
                     pattern += "\\" + char
                 else:
                     pattern += char
                 i += 1
+            if i >= len(address_pattern):
+                return None
             pattern += ")"
         elif c in r"\^$.|()[]+?":
             pattern += "\\" + c
         else:
             pattern += c
         i += 1
-    pattern += "$"
+    pattern += r"\Z"
 
     try:
         return re.compile(pattern)
     except re.error:
         # If the pattern is invalid, it won't match anything.
         return None
+
+
+@functools.lru_cache(maxsize=1024)
+def _compile_wildcard_address(address: str) -> re.Pattern[str]:
+    """Compile a server-side mapped address containing ``*`` wildcards."""
+    return re.compile(re.escape(address).replace(r"\*", ".*?") + r"\Z")
 
 
 class Handler:
@@ -371,8 +406,6 @@ class Dispatcher:
             Generator yielding Handlers matching address_pattern
         """
         patterncompiled = _compile_address_pattern(address_pattern)
-        if patterncompiled is None:
-            return
 
         with self._lock:
             if self._mappings_snapshot is None:
@@ -386,16 +419,13 @@ class Dispatcher:
 
         matched = False
         for addr, handlers in mappings:
-            if patterncompiled.match(addr) or (
-                "*" in addr
-                and re.match(
-                    re.escape(addr).replace(r"\*", ".*?") + "$", address_pattern
-                )
+            if (patterncompiled is not None and patterncompiled.match(addr)) or (
+                "*" in addr and _compile_wildcard_address(addr).match(address_pattern)
             ):
                 yield from handlers
                 matched = True
 
-        if not matched and default_handler:
+        if not matched and patterncompiled is not None and default_handler:
             logging.debug("No handler matched but default handler present, added it.")
             yield default_handler
 

@@ -8,6 +8,7 @@ from pythonosc.dispatcher import (
     Handler,
     MessageContext,
     _compile_address_pattern,
+    _compile_wildcard_address,
 )
 from pythonosc.osc_bundle_builder import IMMEDIATELY, OscBundleBuilder
 from pythonosc.osc_message_builder import OscMessageBuilder, build_msg
@@ -817,6 +818,169 @@ class TestDispatcher(unittest.IsolatedAsyncioTestCase):
             self.dispatcher.unmap("/ctx", cb)
         self.dispatcher.unmap("/ctx", cb, needs_context=True)
         self.assertEqual([], list(self.dispatcher.handlers_for_address("/ctx")))
+
+    def test_character_set_escapes_nested_bracket_and_set_operators_without_warning(
+        self,
+    ):
+        for pat in (
+            "/[a[b]",
+            "/[[a]",
+            "/[![a]",
+            "/[a&&b]",
+            "/[a~~b]",
+            "/[a||b]",
+            "/[--]",
+            "/[!--]",
+            "/[+--]",
+            "/[a-c-d]",
+        ):
+            with self.subTest(pattern=pat):
+                self.assertIsNotNone(_compile_address_pattern(pat))
+
+        # Reversed range with literal '-' endpoint fails cleanly without FutureWarning.
+        self.assertIsNone(_compile_address_pattern("/[a--b]"))
+
+        self.dispatcher.map("/a", _DummyHandler(1))
+        self.dispatcher.map("/[", _DummyHandler(2))
+        self.dispatcher.map("/b", _DummyHandler(3))
+        self.dispatcher.map("/c", _DummyHandler(4))
+
+        self.sortAndAssertSequenceEqual(
+            [
+                Handler(_DummyHandler(1), []),
+                Handler(_DummyHandler(2), []),
+                Handler(_DummyHandler(3), []),
+            ],
+            self.dispatcher.handlers_for_address("/[a[b]"),
+        )
+        self.sortAndAssertSequenceEqual(
+            [Handler(_DummyHandler(1), []), Handler(_DummyHandler(2), [])],
+            self.dispatcher.handlers_for_address("/[[a]"),
+        )
+        self.sortAndAssertSequenceEqual(
+            [Handler(_DummyHandler(3), []), Handler(_DummyHandler(4), [])],
+            self.dispatcher.handlers_for_address("/[![a]"),
+        )
+
+    def test_unclosed_or_empty_brackets_and_braces_rejected(self):
+        self.dispatcher.map("/a", _DummyHandler(1))
+        self.dispatcher.map("/b", _DummyHandler(2))
+        self.dispatcher.set_default_handler(_DummyHandler(99))
+
+        for bad_pattern in (
+            "/[",
+            "/[!",
+            "/[ab",
+            "/[a-z",
+            "/foo[bar",
+            "/{",
+            "/{a",
+            "/{a,b",
+            "/foo{bar,baz",
+            "/[]",
+            "/[!]",
+            "/[]a[b]",
+        ):
+            with self.subTest(pattern=bad_pattern):
+                self.assertIsNone(_compile_address_pattern(bad_pattern))
+                self.sortAndAssertSequenceEqual(
+                    [], self.dispatcher.handlers_for_address(bad_pattern)
+                )
+
+    def test_braces_and_sets_reject_slash_across_parts(self):
+        self.dispatcher.map("/foo/bar", _DummyHandler(1))
+        self.dispatcher.map("/baz", _DummyHandler(2))
+        self.dispatcher.map("/a", _DummyHandler(3))
+        self.dispatcher.map("/b", _DummyHandler(4))
+
+        for bad_pattern in (
+            "/{foo/bar,baz}",
+            "/{baz,foo/bar}",
+            "/{/}",
+            "/x/{a/b,c}/y",
+            "/[a/b]",
+            "/[/]",
+        ):
+            with self.subTest(pattern=bad_pattern):
+                self.assertIsNone(_compile_address_pattern(bad_pattern))
+                self.sortAndAssertSequenceEqual(
+                    [], self.dispatcher.handlers_for_address(bad_pattern)
+                )
+
+        # Valid brace alternatives within a single part still match, escaping regex metachars.
+        self.dispatcher.map("/a.b", _DummyHandler(5))
+        self.dispatcher.map("/axb", _DummyHandler(6))
+        self.sortAndAssertSequenceEqual(
+            [Handler(_DummyHandler(3), []), Handler(_DummyHandler(4), [])],
+            self.dispatcher.handlers_for_address("/{a,b}"),
+        )
+        self.sortAndAssertSequenceEqual(
+            [Handler(_DummyHandler(5), [])],
+            self.dispatcher.handlers_for_address("/{a.b,c+d}"),
+        )
+
+    def test_trailing_newline_does_not_match_address_or_wildcard(self):
+        self.dispatcher.map("/foo", _DummyHandler(1))
+        self.dispatcher.map("/foo\n", _DummyHandler(2))
+        self.dispatcher.map("/bar/1\n", _DummyHandler(3))
+
+        self.sortAndAssertSequenceEqual(
+            [Handler(_DummyHandler(1), [])],
+            self.dispatcher.handlers_for_address("/foo"),
+        )
+        self.sortAndAssertSequenceEqual(
+            [], self.dispatcher.handlers_for_address("/bar/[0-9]")
+        )
+        self.sortAndAssertSequenceEqual(
+            [], self.dispatcher.handlers_for_address("/bar/{1,2}")
+        )
+
+        # Server-side wildcard mappings also reject trailing newlines.
+        wildcard_disp = Dispatcher()
+        wildcard_disp.map("/star/*", _DummyHandler(1))
+        wildcard_disp.map("/mid/*/end", _DummyHandler(2))
+
+        self.sortAndAssertSequenceEqual(
+            [Handler(_DummyHandler(1), [])],
+            wildcard_disp.handlers_for_address("/star/ok"),
+        )
+        self.sortAndAssertSequenceEqual(
+            [], wildcard_disp.handlers_for_address("/star/ok\n")
+        )
+        self.sortAndAssertSequenceEqual(
+            [Handler(_DummyHandler(2), [])],
+            wildcard_disp.handlers_for_address("/mid/x/end"),
+        )
+        self.sortAndAssertSequenceEqual(
+            [], wildcard_disp.handlers_for_address("/mid/x/end\n")
+        )
+
+    def test_wildcard_address_regex_cache_is_reused_and_bounded(self):
+        _compile_wildcard_address.cache_clear()
+        self.assertEqual(_compile_wildcard_address.cache_info().maxsize, 1024)
+
+        self.dispatcher.map("/wild/*/item", _DummyHandler(1))
+
+        self.sortAndAssertSequenceEqual(
+            [Handler(_DummyHandler(1), [])],
+            self.dispatcher.handlers_for_address("/wild/a/item"),
+        )
+        info_after_first = _compile_wildcard_address.cache_info()
+        self.assertEqual(info_after_first.misses, 1)
+        self.assertEqual(info_after_first.hits, 0)
+
+        self.sortAndAssertSequenceEqual(
+            [Handler(_DummyHandler(1), [])],
+            self.dispatcher.handlers_for_address("/wild/b/item"),
+        )
+        info_after_second = _compile_wildcard_address.cache_info()
+        self.assertEqual(info_after_second.misses, 1)
+        self.assertEqual(info_after_second.hits, 1)
+
+        # Cache size stays bounded by maxsize=1024.
+        for i in range(1100):
+            _compile_wildcard_address(f"/wild/{i}/*")
+        self.assertLessEqual(_compile_wildcard_address.cache_info().currsize, 1024)
 
     def test_needs_reply_address_and_needs_context_mutually_exclusive(self):
         def cb(*args):
