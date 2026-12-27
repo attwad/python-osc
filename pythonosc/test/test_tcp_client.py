@@ -257,6 +257,38 @@ class TestAsyncTcpClient(unittest.IsolatedAsyncioTestCase):
         mock_open_conn.assert_awaited_with("::1", 31337, family=socket.AF_INET6)
 
     @mock.patch("asyncio.open_connection")
+    async def test_open_honors_connect_timeout(self, mock_open_conn):
+        never = asyncio.Event()
+
+        async def hang(*args, **kwargs):
+            await never.wait()
+
+        mock_open_conn.side_effect = hang
+
+        client = tcp_client.AsyncTCPClient("127.0.0.1", 31337, timeout=0.01)
+        with self.assertRaises(TimeoutError):
+            async with client:
+                pass
+
+        self.assertIsNone(client.reader)
+        self.assertIsNone(client.writer)
+        await client.close()
+
+    @mock.patch("asyncio.open_connection")
+    async def test_open_with_none_timeout_succeeds(self, mock_open_conn):
+        mock_reader = mock.Mock()
+        mock_writer = mock.Mock()
+        mock_writer.can_write_eof.return_value = False
+        mock_writer.wait_closed = mock.AsyncMock()
+        mock_open_conn.return_value = (mock_reader, mock_writer)
+
+        async with tcp_client.AsyncTCPClient(
+            "127.0.0.1", 31337, timeout=None
+        ) as client:
+            self.assertIs(client.reader, mock_reader)
+            self.assertIs(client.writer, mock_writer)
+
+    @mock.patch("asyncio.open_connection")
     async def test_close_skips_write_eof_when_unsupported(self, mock_open_conn):
         mock_reader = mock.Mock()
         mock_writer = mock.Mock()

@@ -5,9 +5,8 @@ import os
 import socket
 import socketserver
 import sys
-from collections.abc import Coroutine
 from socket import socket as _socket
-from typing import Any, cast
+from typing import cast
 
 from pythonosc import osc_bundle, osc_message
 from pythonosc.dispatcher import Dispatcher
@@ -160,15 +159,17 @@ class AsyncIOOSCUDPServer:
         self,
         server_address: tuple[str, int],
         dispatcher: Dispatcher,
-        loop: asyncio.AbstractEventLoop,
+        loop: asyncio.AbstractEventLoop | None = None,
     ) -> None:
         """Initialize
 
         Args:
             server_address: IP and port of server
             dispatcher: Dispatcher this server shall use
-            loop: Event loop to add the server task to. Use ``asyncio.get_running_loop()`` in a coroutine and
-                ``asyncio.new_event_loop()`` in synchronous code.
+            loop: Optional event loop to add the server task to. If ``None`` (the default),
+                ``create_serve_endpoint()`` uses ``asyncio.get_running_loop()``. An explicit
+                event loop (e.g. ``asyncio.new_event_loop()``) is required for synchronous
+                ``serve()``.
         """
 
         self._server_address = server_address
@@ -228,21 +229,29 @@ class AsyncIOOSCUDPServer:
 
         Use this only in synchronous code (i.e. not from within a coroutine). This returns once the endpoint exists.
         Call ``run_forever()`` on the event loop afterwards to handle messages until its ``stop()`` is called.
+
+        Raises:
+            RuntimeError: If no event loop was passed to ``__init__``.
         """
+        if self._loop is None:
+            raise RuntimeError(
+                "AsyncIOOSCUDPServer.serve() requires an explicit event loop; "
+                "pass loop=... to AsyncIOOSCUDPServer or await create_serve_endpoint() "
+                "inside an async coroutine."
+            )
         self._loop.run_until_complete(self.create_serve_endpoint())
 
-    def create_serve_endpoint(
+    async def create_serve_endpoint(
         self,
-    ) -> Coroutine[
-        Any, Any, tuple[asyncio.transports.BaseTransport, asyncio.DatagramProtocol]
-    ]:
+    ) -> tuple[asyncio.transports.BaseTransport, asyncio.DatagramProtocol]:
         """Creates a datagram endpoint and registers it with event loop as coroutine.
 
         Returns:
             Awaitable coroutine that returns transport and protocol objects
         """
-        return self._loop.create_datagram_endpoint(
-            lambda: self._OSCProtocolFactory(self.dispatcher, self._loop),
+        loop = self._loop if self._loop is not None else asyncio.get_running_loop()
+        return await loop.create_datagram_endpoint(
+            lambda: self._OSCProtocolFactory(self.dispatcher, loop),
             local_addr=self._server_address,
         )
 

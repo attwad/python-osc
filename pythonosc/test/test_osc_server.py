@@ -447,5 +447,85 @@ class TestAsyncIOOSCUDPServer(unittest.IsolatedAsyncioTestCase):
         protocol.connection_lost(None)
 
 
+class TestAsyncIOOSCUDPServerLoopOptions(unittest.TestCase):
+    def test_optional_loop_inside_asyncio_run(self):
+        disp = dispatcher.Dispatcher()
+        received = []
+
+        async def main():
+            done = asyncio.Event()
+
+            async def async_handler(address, value):
+                received.append((address, value))
+                done.set()
+
+            disp.map("/auto-loop", async_handler)
+
+            server = osc_server.AsyncIOOSCUDPServer(("127.0.0.1", 0), disp)
+            running_loop = asyncio.get_running_loop()
+            mock_transport = unittest.mock.Mock(spec=asyncio.DatagramTransport)
+            mock_transport.is_closing.return_value = False
+
+            async def fake_create_datagram_endpoint(protocol_factory, local_addr=None):
+                self.assertEqual(local_addr, ("127.0.0.1", 0))
+                proto = protocol_factory()
+                proto.connection_made(mock_transport)
+                return mock_transport, proto
+
+            with unittest.mock.patch.object(
+                running_loop,
+                "create_datagram_endpoint",
+                side_effect=fake_create_datagram_endpoint,
+            ):
+                transport, protocol = await server.create_serve_endpoint()
+
+            self.assertIs(transport, mock_transport)
+            assert isinstance(
+                protocol, osc_server.AsyncIOOSCUDPServer._OSCProtocolFactory
+            )
+            self.assertIs(protocol._loop, running_loop)
+            protocol.datagram_received(
+                osc_message_builder.build_msg("/auto-loop", [7]).dgram,
+                ("127.0.0.1", 9999),
+            )
+            await asyncio.wait_for(done.wait(), timeout=2.0)
+            await asyncio.gather(*list(protocol._tasks))
+            protocol.connection_lost(None)
+
+        asyncio.run(main())
+        self.assertEqual(received, [("/auto-loop", 7)])
+
+    def test_serve_without_loop_raises_runtime_error(self):
+        disp = dispatcher.Dispatcher()
+        server = osc_server.AsyncIOOSCUDPServer(("127.0.0.1", 0), disp)
+
+        with self.assertRaisesRegex(RuntimeError, "explicit event loop"):
+            server.serve()
+
+    def test_serve_with_explicit_loop(self):
+        disp = dispatcher.Dispatcher()
+        loop = asyncio.new_event_loop()
+        try:
+            server = osc_server.AsyncIOOSCUDPServer(("127.0.0.1", 0), disp, loop)
+            mock_transport = unittest.mock.Mock(spec=asyncio.DatagramTransport)
+
+            async def fake_create_datagram_endpoint(protocol_factory, local_addr=None):
+                self.assertEqual(local_addr, ("127.0.0.1", 0))
+                proto = protocol_factory()
+                self.assertIs(proto._loop, loop)
+                return mock_transport, proto
+
+            with unittest.mock.patch.object(
+                loop,
+                "create_datagram_endpoint",
+                side_effect=fake_create_datagram_endpoint,
+            ) as mock_create:
+                server.serve()
+
+            mock_create.assert_called_once()
+        finally:
+            loop.close()
+
+
 if __name__ == "__main__":
     unittest.main()

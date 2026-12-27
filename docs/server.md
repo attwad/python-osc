@@ -58,10 +58,12 @@ in two ways: concurrent mode and exclusive mode.
 
 Use this mode if you have a main program loop that needs to run without being
 blocked by the server. The example below runs `init_main()` once, which creates
-the serve endpoint and adds it to the `asyncio` event loop. The returned
-transport object is used to clean up the endpoint and release the socket. Your
-loop needs to yield back to the event loop periodically (at least
-`await asyncio.sleep(0)`).
+the serve endpoint and adds it to the running `asyncio` event loop. Passing an
+explicit `loop` argument to `AsyncIOOSCUDPServer` remains supported for
+backwards compatibility (and is required for exclusive mode's synchronous
+`serve()`). The returned transport object is used to clean up the endpoint and
+release the socket. Your loop needs to yield back to the event loop periodically
+(at least `await asyncio.sleep(0)`).
 
 ```python
 import asyncio
@@ -89,7 +91,7 @@ async def loop():
 
 
 async def init_main():
-    server = AsyncIOOSCUDPServer((ip, port), dispatcher, asyncio.get_running_loop())
+    server = AsyncIOOSCUDPServer((ip, port), dispatcher)
     transport, protocol = await server.create_serve_endpoint()
 
     await loop()  # Enter main loop of program
