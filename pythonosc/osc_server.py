@@ -6,7 +6,7 @@ import socket
 import socketserver
 import sys
 from socket import socket as _socket
-from typing import cast
+from typing import Any, cast
 
 from pythonosc import osc_bundle, osc_message
 from pythonosc.dispatcher import Dispatcher
@@ -16,10 +16,37 @@ _RequestType = _socket | tuple[bytes, _socket]
 _AddressType = tuple[str, int] | str
 
 
+def _build_reply_dgram(reply: Any) -> bytes:
+    """Serialize a handler reply into an OSC datagram.
+
+    Supports returning an :class:`~pythonosc.osc_message.OscMessage` or
+    :class:`~pythonosc.osc_bundle.OscBundle` directly, a ``(address, *args)``
+    tuple, or an OSC address ``str``.
+    """
+    if isinstance(reply, osc_message.OscMessage | osc_bundle.OscBundle):
+        return reply.dgram
+    if isinstance(reply, tuple):
+        if not reply:
+            raise ValueError("Reply tuple must contain at least an OSC address")
+        # A list, as build_msg() takes a tuple of 4 bytes for a MIDI packet.
+        return build_msg(reply[0], list(reply[1:])).dgram
+    if isinstance(reply, str):
+        return build_msg(reply, []).dgram
+    raise TypeError(
+        "Handler reply must be an OscMessage, OscBundle, str, or tuple, "
+        f"got {type(reply).__name__}"
+    )
+
+
 class _UDPHandler(socketserver.BaseRequestHandler):
     """Handles correct UDP messages for all types of server."""
 
-    def __init__(self, request, client_address, server):
+    def __init__(
+        self,
+        request: Any,
+        client_address: Any,
+        server: socketserver.BaseServer,
+    ) -> None:
         self.socket = request[1]
         super().__init__(request, client_address, server)
 
@@ -36,11 +63,7 @@ class _UDPHandler(socketserver.BaseRequestHandler):
             self.request[0], self.client_address
         )
         for r in resp:
-            if not isinstance(r, tuple):
-                r = [r]
-            # A list, as build_msg() takes a tuple of 4 bytes for a MIDI packet.
-            msg = build_msg(r[0], list(r[1:]))
-            self.socket.sendto(msg.dgram, self.client_address)
+            self.socket.sendto(_build_reply_dgram(r), self.client_address)
 
 
 def _is_valid_request(request: _RequestType) -> bool:
@@ -83,7 +106,7 @@ class OSCUDPServer(socketserver.UDPServer):
         """
         if family is not None:
             self.address_family = family
-        else:
+        elif isinstance(server_address[0], str) and server_address[0] != "":
             # Try to infer address family from server_address
             try:
                 infos = socket.getaddrinfo(
@@ -203,16 +226,17 @@ class AsyncIOOSCUDPServer:
             if self.transport is None or self.transport.is_closing() is True:
                 return
             for r in resp:
-                if not isinstance(r, tuple):
-                    r = [r]
-                # A list, as build_msg() takes a tuple of 4 bytes for a MIDI packet.
-                msg = build_msg(r[0], list(r[1:]))
-                self.transport.sendto(msg.dgram, client_address)
+                self.transport.sendto(_build_reply_dgram(r), client_address)
 
         def datagram_received(
             self, data: bytes, client_address: tuple[str, int]
         ) -> None:
             if self._closing:
+                return
+            if not (
+                osc_bundle.OscBundle.dgram_is_bundle(data)
+                or osc_message.OscMessage.dgram_is_message(data)
+            ):
                 return
             loop = self._loop if self._loop is not None else asyncio.get_running_loop()
             task = loop.create_task(self._handle_datagram(data, client_address))

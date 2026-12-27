@@ -23,7 +23,7 @@ async def loop():
 
 
 async def init_main():
-    server = AsyncIOOSCUDPServer((ip, port), dispatcher, asyncio.get_event_loop())
+    server = AsyncIOOSCUDPServer((ip, port), dispatcher)
     (
         transport,
         _protocol,
