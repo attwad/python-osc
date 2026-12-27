@@ -44,9 +44,7 @@ class OscBundleBuilder:
         try:
             dgram += osc_types.write_date(self._timestamp)
             for content in self._contents:
-                if isinstance(content, osc_message.OscMessage) or isinstance(
-                    content, osc_bundle.OscBundle
-                ):
+                if isinstance(content, (osc_message.OscMessage, osc_bundle.OscBundle)):
                     size = content.size
                     dgram += osc_types.write_int(size)
                     dgram += content.dgram

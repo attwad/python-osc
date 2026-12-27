@@ -1,13 +1,14 @@
 Thanks for contributing to this package!
 
-Before sending a PR, please make sure you checked the [python test workflow](.github/workflows/python-test.yml) and ran it locally, either using [act](https://nektosact.com) or by executing the workflow actions yourself.
+`python-osc` targets Python `>=3.11`, has zero runtime dependencies, and uses [uv](https://docs.astral.sh/uv/) for package management and environment isolation. See [AGENTS.md](AGENTS.md) for repository layout, module-to-test mapping, and coding invariants (applicable to both human contributors and AI coding agents).
 
-TL;DR:
--  Format and lint all code with [ruff](https://docs.astral.sh/ruff/) (use `uv run ruff format .` and `uv run ruff check .`)
--  Provide type annotations with mypy (`uv run mypy pythonosc examples`)
--  Write and run tests with pytest (`uv run pytest`)
--  Use [uv](https://docs.astral.sh/uv/) for package management and environment isolation
--  Install and use [pre-commit](https://pre-commit.com/) to automatically run ruff before each commit (`uv run pre-commit install`)
--  If you're adding a new feature, mention it in the [CHANGELOG.md](CHANGELOG.md) file under the _Unreleased_ section
+Before sending a PR, please check the [python test workflow](.github/workflows/python-test.yml) and run the checks locally:
 
-Please only send the PR once all of the above is done, thanks!
+- Sync the dev environment: `uv sync --group dev`
+- Format and lint all code with [ruff](https://docs.astral.sh/ruff/): `uv run ruff format --check .` (or `uv run ruff format .`) and `uv run ruff check .`
+- Type-check with mypy: `uv run mypy pythonosc examples`
+- Run tests with pytest: `uv run pytest --cov=pythonosc --cov-report=term-missing`
+- Optionally install [pre-commit](https://pre-commit.com/) hooks to run ruff and mypy automatically before each commit: `uv run pre-commit install`
+- Do **not** edit `CHANGELOG.md` in PRs — release notes are assembled at release time to avoid merge conflicts
+
+Please only send the PR once all of the above are green, thanks!

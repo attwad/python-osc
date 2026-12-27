@@ -56,10 +56,7 @@ def encode(msg: bytes) -> bytes:
     Returns:
         The SLIP-encoded message
     """
-    if msg:
-        msg = bytes(msg)
-    else:
-        msg = b""
+    msg = bytes(msg) if msg else b""
     return END + msg.replace(ESC, ESC + ESC_ESC).replace(END, ESC + ESC_END) + END
 
 

@@ -4,6 +4,7 @@ import asyncio
 import os
 import socket
 import socketserver
+import sys
 from collections.abc import Coroutine
 from socket import socket as _socket
 from typing import Any, cast
@@ -138,7 +139,7 @@ class ThreadingOSCUDPServer(socketserver.ThreadingMixIn, OSCUDPServer):
     """
 
 
-if hasattr(os, "fork"):
+if sys.platform != "win32" and hasattr(os, "fork"):
 
     class ForkingOSCUDPServer(socketserver.ForkingMixIn, OSCUDPServer):
         """Forking version of the OSC UDP server.

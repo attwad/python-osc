@@ -39,4 +39,4 @@ if __name__ == "__main__":
                 try:
                     print(r)
                 except Exception as e:
-                    print(f"oops {str(e)}: {r}")
+                    print(f"oops {e!s}: {r}")

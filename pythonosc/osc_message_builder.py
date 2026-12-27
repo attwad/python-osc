@@ -83,14 +83,11 @@ class OscMessageBuilder:
         """Returns the (type, value) arguments list of this message."""
         return self._args
 
-    def _valid_type(self, arg_type: str | list[Any]) -> bool:
+    def _valid_type(self, arg_type: object) -> bool:
         if isinstance(arg_type, str):
             return arg_type in self._SUPPORTED_ARG_TYPES
         elif isinstance(arg_type, list):
-            for sub_type in arg_type:
-                if not self._valid_type(sub_type):
-                    return False
-            return True
+            return all(self._valid_type(sub_type) for sub_type in arg_type)
         return False
 
     def add_arg(

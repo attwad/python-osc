@@ -179,9 +179,8 @@ class TestOscBundle(unittest.TestCase):
             b"/SYNC\x00\x00\x00,f\x00\x00?\x00\x00\x00",
         ]
         for dgram in invalid_dgrams:
-            with self.subTest(dgram=dgram):
-                with self.assertRaises(osc_bundle.ParseError):
-                    osc_bundle.OscBundle(dgram)
+            with self.subTest(dgram=dgram), self.assertRaises(osc_bundle.ParseError):
+                osc_bundle.OscBundle(dgram)
 
 
 if __name__ == "__main__":

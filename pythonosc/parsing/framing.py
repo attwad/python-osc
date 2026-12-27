@@ -114,7 +114,7 @@ class FramingParser:
         max_buffer_size: Maximum size of the internal buffer.
     """
 
-    __slots__ = ("buf", "start", "framing", "max_buffer_size")
+    __slots__ = ("buf", "framing", "max_buffer_size", "start")
 
     def __init__(self, framing: Framing, max_buffer_size: int = 1048576) -> None:
         self.buf = bytearray()

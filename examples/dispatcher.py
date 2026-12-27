@@ -7,13 +7,13 @@ from pythonosc.udp_client import SimpleUDPClient
 dispatcher = Dispatcher()
 
 
-def set_filter(address: str, *args: list[Any]) -> None:
+def set_filter(address: str, *args: Any) -> None:
     # We expect two float arguments
-    if not len(args) == 2 or type(args[0]) is not float or type(args[1]) is not float:
+    if len(args) != 2 or type(args[0]) is not float or type(args[1]) is not float:
         return
 
     # Check that address starts with filter
-    if not address[:-1] == "/filter":  # Cut off the last character
+    if address[:-1] != "/filter":  # Cut off the last character
         return
 
     value1 = args[0]
