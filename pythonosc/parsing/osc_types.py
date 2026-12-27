@@ -415,15 +415,33 @@ def get_date(dgram: bytes, start_index: int) -> tuple[float, int]:
     return ntp.ntp_time_to_system_epoch(seconds), start_index
 
 
-def write_date(system_time: int | float) -> bytes:
+def write_date(system_time: int | float | ntp.Timestamp) -> bytes:
     """Returns the 64-bit OSC timetag bytes for ``system_time`` or :data:`IMMEDIATELY`.
 
     Args:
-        system_time: System time in seconds since the Unix epoch, or :data:`IMMEDIATELY`.
+        system_time: System time in seconds since the Unix epoch,
+            :data:`IMMEDIATELY`, or an exact 64-bit
+            :class:`~pythonosc.parsing.ntp.Timestamp`.
 
     Raises:
         BuildError: If ``system_time`` cannot be encoded as an NTP timestamp.
     """
+    if isinstance(system_time, ntp.Timestamp):
+        seconds, fraction = system_time
+        if (
+            isinstance(seconds, bool)
+            or not isinstance(seconds, int)
+            or not 0 <= seconds < 2**32
+            or isinstance(fraction, bool)
+            or not isinstance(fraction, int)
+            or not 0 <= fraction < 2**32
+        ):
+            raise BuildError(
+                "NTP Timestamp seconds and fraction must be 32-bit unsigned "
+                f"integers, got {system_time!r}"
+            )
+        return struct.pack(">II", seconds, fraction)
+
     if system_time == IMMEDIATELY:
         return ntp.IMMEDIATELY
 
