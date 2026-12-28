@@ -1,6 +1,7 @@
 """Functions to get OSC types from datagrams and vice versa"""
 
 import enum
+import numbers
 import struct
 from datetime import UTC, datetime, timedelta
 from typing import Final
@@ -336,7 +337,7 @@ def get_timetag(dgram: bytes, start_index: int) -> tuple[tuple[datetime, int], i
         raise ParseError(f"Could not parse datagram {e}") from e
 
 
-def write_float(val: float) -> bytes:
+def write_float(val: float | numbers.Real) -> bytes:
     """Returns the datagram for the given float parameter value.
 
     Raises:
@@ -380,7 +381,7 @@ def get_float(dgram: bytes, start_index: int) -> tuple[float, int]:
         raise ParseError(f"Could not parse datagram {e}") from e
 
 
-def write_double(val: float) -> bytes:
+def write_double(val: float | numbers.Real) -> bytes:
     """Returns the datagram for the given double parameter value.
 
     Raises:

@@ -1,5 +1,6 @@
 """Build OSC messages for client applications."""
 
+import numbers
 from collections.abc import Iterable
 from datetime import datetime
 from typing import Any, TypeGuard
@@ -22,6 +23,7 @@ ArgValue = (
     | bool
     | int
     | float
+    | numbers.Real
     | datetime
     | ntp.Timestamp
     | osc_types.MidiPacket
@@ -168,12 +170,12 @@ class OscMessageBuilder:
             arg_type = self.ARG_TYPE_TRUE
         elif arg_value is False:
             arg_type = self.ARG_TYPE_FALSE
-        elif isinstance(arg_value, int):
-            if -(2**31) <= arg_value < 2**31:
+        elif isinstance(arg_value, numbers.Integral):
+            if -(2**31) <= int(arg_value) < 2**31:
                 arg_type = self.ARG_TYPE_INT
             else:
                 arg_type = self.ARG_TYPE_INT64
-        elif isinstance(arg_value, float):
+        elif isinstance(arg_value, numbers.Real):
             arg_type = self.ARG_TYPE_FLOAT
         elif arg_value is INFINITUM:
             arg_type = self.ARG_TYPE_INFINITUM
@@ -232,25 +234,25 @@ class OscMessageBuilder:
                         )
                     parts.append(osc_types.write_char(value))
                 elif arg_type == self.ARG_TYPE_INT:
-                    if not isinstance(value, int):
+                    if not isinstance(value, numbers.Integral):
                         raise osc_types.BuildError(
                             f"Expected int for OSC int32 argument, got {type(value).__name__}"
                         )
-                    parts.append(osc_types.write_int(value))
+                    parts.append(osc_types.write_int(int(value)))
                 elif arg_type == self.ARG_TYPE_INT64:
-                    if not isinstance(value, int):
+                    if not isinstance(value, numbers.Integral):
                         raise osc_types.BuildError(
                             f"Expected int for OSC int64 argument, got {type(value).__name__}"
                         )
-                    parts.append(osc_types.write_int64(value))
+                    parts.append(osc_types.write_int64(int(value)))
                 elif arg_type == self.ARG_TYPE_FLOAT:
-                    if not isinstance(value, (int, float)):
+                    if not isinstance(value, numbers.Real):
                         raise osc_types.BuildError(
                             f"Expected float for OSC float32 argument, got {type(value).__name__}"
                         )
                     parts.append(osc_types.write_float(value))
                 elif arg_type == self.ARG_TYPE_DOUBLE:
-                    if not isinstance(value, (int, float)):
+                    if not isinstance(value, numbers.Real):
                         raise osc_types.BuildError(
                             f"Expected float for OSC float64 argument, got {type(value).__name__}"
                         )
@@ -262,17 +264,18 @@ class OscMessageBuilder:
                         )
                     parts.append(osc_types.write_blob(value))
                 elif arg_type == self.ARG_TYPE_RGBA:
-                    if not isinstance(value, int):
+                    if not isinstance(value, numbers.Integral):
                         raise osc_types.BuildError(
                             f"Expected int for OSC RGBA argument, got {type(value).__name__}"
                         )
-                    parts.append(osc_types.write_rgba(value))
+                    parts.append(osc_types.write_rgba(int(value)))
                 elif arg_type == self.ARG_TYPE_MIDI:
                     if not _is_midi_packet(value):
                         raise osc_types.BuildError(
                             "Expected 4-tuple of byte integers (0..255) for OSC MIDI argument"
                         )
-                    parts.append(osc_types.write_midi(value))
+                    port_id, status, data1, data2 = (int(part) for part in value)
+                    parts.append(osc_types.write_midi((port_id, status, data1, data2)))
                 elif arg_type == self.ARG_TYPE_TIMETAG:
                     if isinstance(
                         value, (ntp.Timestamp, datetime, int, float)
@@ -305,7 +308,9 @@ def _is_midi_packet(value: Any) -> TypeGuard[osc_types.MidiPacket]:
         isinstance(value, tuple)
         and len(value) == 4
         and all(
-            isinstance(part, int) and not isinstance(part, bool) and 0 <= part <= 255
+            not isinstance(part, bool)
+            and isinstance(part, numbers.Integral)
+            and 0 <= int(part) <= 255
             for part in value
         )
     )
