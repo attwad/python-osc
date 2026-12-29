@@ -33,15 +33,16 @@ dispatcher.map("/filter*", set_filter)  # Map wildcard address to set_filter fun
 from pythonosc.osc_server import BlockingOSCUDPServer
 from pythonosc.udp_client import SimpleUDPClient
 
-server = BlockingOSCUDPServer(("127.0.0.1", 1337), dispatcher)
-client = SimpleUDPClient("127.0.0.1", 1337)
+with (
+    BlockingOSCUDPServer(("127.0.0.1", 1337), dispatcher) as server,
+    SimpleUDPClient("127.0.0.1", 1337) as client,
+):
+    # Send message and receive exactly one message (blocking)
+    client.send_message("/filter1", [1.0, 2.0])
+    server.handle_request()
 
-# Send message and receive exactly one message (blocking)
-client.send_message("/filter1", [1.0, 2.0])
-server.handle_request()
-
-client.send_message("/filter8", [6.0, -2.0])
-server.handle_request()
+    client.send_message("/filter8", [6.0, -2.0])
+    server.handle_request()
 ```
 
 ## Mapping
