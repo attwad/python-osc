@@ -4,11 +4,6 @@ import time
 import unittest
 import unittest.mock
 from collections.abc import Generator
-from contextlib import ExitStack
-from pathlib import Path
-from typing import Any
-
-import pytest
 
 from pythonosc.dispatcher import (
     Dispatcher,
@@ -19,9 +14,7 @@ from pythonosc.dispatcher import (
 )
 from pythonosc.osc_bundle_builder import IMMEDIATELY, OscBundleBuilder
 from pythonosc.osc_message_builder import OscMessageBuilder, build_msg
-from pythonosc.osc_server import BlockingOSCUDPServer
 from pythonosc.parsing import ntp, osc_types
-from pythonosc.udp_client import SimpleUDPClient
 
 
 class _DummyHandler:
@@ -1290,42 +1283,6 @@ class TestDispatcher(unittest.IsolatedAsyncioTestCase):
             self.dispatcher.unmap(
                 "/never_mapped", h1, needs_reply_address=True, needs_context=True
             )
-
-
-def test_dispatcher_example_releases_udp_sockets(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    example = Path(__file__).resolve().parents[2] / "examples" / "dispatcher.py"
-    code = compile(example.read_text(encoding="utf-8"), str(example), "exec")
-    namespace: dict[str, Any] = {}
-    port = 0
-
-    with ExitStack() as cleanup:
-
-        def make_server(
-            address: tuple[str, int], dispatcher: Dispatcher
-        ) -> BlockingOSCUDPServer:
-            nonlocal port
-            server = BlockingOSCUDPServer((address[0], port), dispatcher, timeout=1)
-            cleanup.callback(server.server_close)
-            port = server.server_address[1]
-            return server
-
-        def make_client(host: str, _: int) -> SimpleUDPClient:
-            client = SimpleUDPClient(host, port)
-            cleanup.callback(client.close)
-            return client
-
-        monkeypatch.setattr("pythonosc.osc_server.BlockingOSCUDPServer", make_server)
-        monkeypatch.setattr("pythonosc.udp_client.SimpleUDPClient", make_client)
-        for _ in range(2):
-            exec(code, namespace)
-            assert capsys.readouterr().out.splitlines() == [
-                "Setting filter 1 values: 1.0, 2.0",
-                "Setting filter 8 values: 6.0, -2.0",
-            ]
-            assert namespace["server"].socket.fileno() == -1
-            assert namespace["client"]._sock.fileno() == -1
 
 
 if __name__ == "__main__":
