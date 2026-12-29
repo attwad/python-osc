@@ -76,5 +76,6 @@ def random_values(client):
             time.sleep(0.5)
 
 
-start_server(args.serverip, args.serverport)
-start_client(args.clientip, args.clientport)
+if __name__ == "__main__":
+    start_server(args.serverip, args.serverport)
+    start_client(args.clientip, args.clientport)
