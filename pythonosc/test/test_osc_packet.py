@@ -1,3 +1,4 @@
+import copy
 import struct
 import time
 import unittest
@@ -58,6 +59,24 @@ _DGRAM_NESTED_MESS = (
 
 
 class TestOscPacket(unittest.TestCase):
+    def test_replace_preserves_bundle_metadata(self):
+        builder = osc_bundle_builder.OscBundleBuilder(ntp.Timestamp(3800000000, 123))
+        builder.add_content(build_msg("/note", 60))
+        original = osc_packet.OscPacket(builder.build().dgram).messages[0]
+        later = original._replace(time=original.time + 1)
+        self.assertEqual((original.time + 1, original.message), later)
+        self.assertEqual(original.timetag, later.timetag)
+        self.assertEqual(original.timestamp, later.timestamp)
+        if hasattr(copy, "replace"):
+            replaced = copy.replace(original, message=build_msg("/note", 61))
+            self.assertEqual(original.timetag, replaced.timetag)
+            self.assertEqual(original.timestamp, replaced.timestamp)
+
+    def test_make_without_bundle_metadata(self):
+        timed = osc_packet.TimedMessage._make((1.0, build_msg("/note")))
+        self.assertIsNone(timed.timetag)
+        self.assertIsNone(timed.timestamp)
+
     def test_two_messages_in_a_bundle(self):
         packet = osc_packet.OscPacket(_DGRAM_TWO_MESSAGES_IN_BUNDLE)
         self.assertEqual(2, len(packet.messages))

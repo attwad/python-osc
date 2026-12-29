@@ -5,7 +5,7 @@ It lets you access easily to OscMessage and OscBundle instances in the packet.
 
 import time
 from collections.abc import Iterator
-from typing import NamedTuple, Self
+from typing import Any, NamedTuple, Self
 
 from pythonosc import osc_bundle, osc_message
 from pythonosc.parsing import ntp, osc_types
@@ -27,8 +27,9 @@ class TimedMessage(_TimedMessageBase):
     :class:`~pythonosc.osc_message.OscMessage`, both are ``None``.
     """
 
-    timetag: ntp.Timestamp | None
-    timestamp: float | None
+    # Named tuple construction via _make() bypasses __new__.
+    timetag: ntp.Timestamp | None = None
+    timestamp: float | None = None
 
     def __new__(
         cls,
@@ -42,6 +43,14 @@ class TimedMessage(_TimedMessageBase):
         self.timetag = timetag
         self.timestamp = timestamp
         return self
+
+    def _replace(self, **changes: Any) -> Self:
+        result = super()._replace(**changes)
+        result.timetag = self.timetag
+        result.timestamp = self.timestamp
+        return result
+
+    __replace__ = _replace
 
 
 class ParseError(Exception):
