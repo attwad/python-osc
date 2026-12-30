@@ -12,9 +12,8 @@ from pythonosc.parsing import ntp, osc_types
 INFINITUM = osc_types.INFINITUM
 #: Alias for :data:`INFINITUM` (OSC 1.1 refers to the ``I`` tag as Impulse).
 IMPULSE = osc_types.IMPULSE
-#: 4-byte OSC MIDI packet value type ``(port_id, status, data1, data2)``.
+# Re-export OSC value types for convenience (documented in osc_types).
 MidiPacket = osc_types.MidiPacket
-#: 64-bit OSC timetag value type ``(time, fraction)``.
 Timetag = osc_types.Timetag
 
 # Represents a single OSC argument value.
