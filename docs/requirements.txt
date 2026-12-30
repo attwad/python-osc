@@ -1,2 +1,2 @@
-sphinx>=7
+sphinx>=9.0.4
 myst-parser>=3
