@@ -432,6 +432,24 @@ class TestOSCTCPServer(unittest.TestCase):
             self.assertEqual(server.timeout, 5.0)
             self.assertEqual(server.max_buffer_size, 4096)
 
+    def test_tcp_handler_normalizes_ipv6_client_address(self):
+        received_addrs = []
+        disp = dispatcher.Dispatcher()
+        disp.map(
+            "/SYNC",
+            lambda client_addr, address: received_addrs.append(client_addr),
+            needs_reply_address=True,
+        )
+        server_mock = mock.Mock(spec=osc_tcp_server.OSCTCPServer)
+        server_mock.dispatcher = disp
+        server_mock.framing = SLIP_FRAMING
+        server_mock.max_buffer_size = 1048576
+        sock_mock = mock.Mock()
+        sock_mock.recv.side_effect = [_SIMPLE_MSG_NO_PARAMS_1_1, b""]
+
+        osc_tcp_server.TCPHandler(sock_mock, ("::1", 54321, 0, 0), server_mock)
+        self.assertEqual(received_addrs, [("::1", 54321)])
+
     def test_init_invalid_max_buffer_size_raises(self):
         for bad in (0, -1, False, True, 1.5, float("nan"), float("inf")):
             with self.subTest(max_buffer_size=bad), self.assertRaises(ValueError):

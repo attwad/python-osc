@@ -46,7 +46,7 @@ from types import TracebackType
 from typing import Self
 
 from pythonosc.dispatcher import Dispatcher
-from pythonosc.osc_server import _build_reply_dgram
+from pythonosc.osc_server import _build_reply_dgram, _normalize_client_address
 from pythonosc.parsing import slip
 from pythonosc.parsing.framing import (
     BINARY_LENGTH_FRAMING,
@@ -97,6 +97,7 @@ class TCPHandler(socketserver.BaseRequestHandler):
         parser = FramingParser(
             self.server.framing, max_buffer_size=self.server.max_buffer_size
         )
+        client_address = _normalize_client_address(self.client_address)
 
         while True:
             try:
@@ -104,7 +105,7 @@ class TCPHandler(socketserver.BaseRequestHandler):
             except ConnectionError as exc:
                 logger.debug(
                     "TCP connection from %s closed abruptly during recv: %s",
-                    self.client_address,
+                    client_address,
                     exc,
                 )
                 return
@@ -116,14 +117,14 @@ class TCPHandler(socketserver.BaseRequestHandler):
             except (slip.ProtocolError, ValueError) as exc:
                 logger.warning(
                     "Closing TCP connection from %s due to framing error: %s",
-                    self.client_address,
+                    client_address,
                     exc,
                 )
                 return
 
             for p in packets:
                 resp = self.server.dispatcher.call_handlers_for_packet(
-                    p, self.client_address
+                    p, client_address
                 )
                 for r in resp:
                     framed = self.server.framing.encode(_build_reply_dgram(r))
@@ -132,7 +133,7 @@ class TCPHandler(socketserver.BaseRequestHandler):
                     except ConnectionError as exc:
                         logger.debug(
                             "TCP connection from %s closed abruptly during send: %s",
-                            self.client_address,
+                            client_address,
                             exc,
                         )
                         return
@@ -314,15 +315,7 @@ class AsyncOSCTCPServer:
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
         parser = FramingParser(self.framing, max_buffer_size=self.max_buffer_size)
-        client_address: tuple[str, int] = ("", 0)
-        peername = writer.get_extra_info("peername")
-        if (
-            isinstance(peername, tuple)
-            and len(peername) >= 2
-            and isinstance(peername[0], str)
-            and isinstance(peername[1], int)
-        ):
-            client_address = (peername[0], peername[1])
+        client_address = _normalize_client_address(writer.get_extra_info("peername"))
 
         while True:
             try:

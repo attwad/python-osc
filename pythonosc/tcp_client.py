@@ -12,7 +12,10 @@ from typing import Self
 from pythonosc.dispatcher import Dispatcher
 from pythonosc.osc_bundle import OscBundle
 from pythonosc.osc_message import OscMessage
+from pythonosc.osc_message import ParseError as MessageParseError
 from pythonosc.osc_message_builder import ArgValue, build_msg
+from pythonosc.osc_packet import OscPacket
+from pythonosc.osc_packet import ParseError as PacketParseError
 from pythonosc.osc_tcp_server import MODE_1_1, get_framing
 from pythonosc.parsing import slip
 from pythonosc.parsing.framing import FramingParser
@@ -167,10 +170,24 @@ class SimpleTCPClient(TCPClient):
     def get_messages(
         self, timeout: float | None = None
     ) -> Generator[OscMessage, None, None]:
+        """Receive framed OSC packets and yield :class:`~pythonosc.osc_message.OscMessage` instances.
+
+        Incoming :class:`~pythonosc.osc_bundle.OscBundle` packets are unpacked
+        into their contained messages. Raises
+        :class:`~pythonosc.osc_message.ParseError` if a packet cannot be parsed.
+        """
         r = self.receive(timeout)
         while r:
             for m in r:
-                yield OscMessage(m)
+                if OscBundle.dgram_is_bundle(m):
+                    try:
+                        packet = OscPacket(m)
+                    except PacketParseError as err:
+                        raise MessageParseError(str(err)) from err
+                    for timed in packet.messages:
+                        yield timed.message
+                else:
+                    yield OscMessage(m)
             r = self.receive(timeout)
 
 
@@ -387,10 +404,24 @@ class AsyncSimpleTCPClient(AsyncTCPClient):
     async def get_messages(
         self, timeout: float | None = None
     ) -> AsyncGenerator[OscMessage, None]:
+        """Asynchronously receive framed OSC packets and yield :class:`~pythonosc.osc_message.OscMessage` instances.
+
+        Incoming :class:`~pythonosc.osc_bundle.OscBundle` packets are unpacked
+        into their contained messages. Raises
+        :class:`~pythonosc.osc_message.ParseError` if a packet cannot be parsed.
+        """
         r = await self.receive(timeout)
         while r:
             for m in r:
-                yield OscMessage(m)
+                if OscBundle.dgram_is_bundle(m):
+                    try:
+                        packet = OscPacket(m)
+                    except PacketParseError as err:
+                        raise MessageParseError(str(err)) from err
+                    for timed in packet.messages:
+                        yield timed.message
+                else:
+                    yield OscMessage(m)
             r = await self.receive(timeout)
 
 

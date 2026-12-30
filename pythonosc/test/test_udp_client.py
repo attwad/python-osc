@@ -2,7 +2,14 @@ import socket
 import unittest
 from unittest import mock
 
-from pythonosc import dispatcher, osc_message_builder, udp_client
+from pythonosc import (
+    dispatcher,
+    osc_bundle_builder,
+    osc_message,
+    osc_message_builder,
+    osc_packet,
+    udp_client,
+)
 
 
 class TestUdpClient(unittest.TestCase):
@@ -348,6 +355,42 @@ class TestDispatchClient(unittest.TestCase):
         mock_socket_ctor.return_value.recv.side_effect = [msg.dgram, b""]
         client.handle_messages()
         self.assertEqual(received, [("hello",)])
+
+    @mock.patch("socket.socket")
+    def test_simple_udp_client_get_messages_handles_bundle(self, mock_socket_ctor):
+        empty_bundle = osc_bundle_builder.OscBundleBuilder(
+            osc_bundle_builder.IMMEDIATELY
+        ).build()
+        inner_builder = osc_bundle_builder.OscBundleBuilder(
+            osc_bundle_builder.IMMEDIATELY
+        )
+        inner_builder.add_content(osc_message_builder.build_msg("/b", 2))
+        outer_builder = osc_bundle_builder.OscBundleBuilder(
+            osc_bundle_builder.IMMEDIATELY
+        )
+        outer_builder.add_content(osc_message_builder.build_msg("/a", 1))
+        outer_builder.add_content(inner_builder.build())
+        bundle = outer_builder.build()
+        single = osc_message_builder.build_msg("/c", 3)
+
+        mock_socket_ctor.return_value.recv.side_effect = [
+            empty_bundle.dgram,
+            bundle.dgram,
+            single.dgram,
+            b"",
+        ]
+        client = udp_client.SimpleUDPClient("127.0.0.1", 31337)
+        got = list(client.get_messages())
+        self.assertEqual(
+            [(m.address, m.params) for m in got],
+            [("/a", [1]), ("/b", [2]), ("/c", [3])],
+        )
+
+        # Corrupt bundles raise osc_message.ParseError (chained from osc_packet.ParseError).
+        mock_socket_ctor.return_value.recv.side_effect = [b"#bundle\x00", b""]
+        with self.assertRaises(osc_message.ParseError) as ctx:
+            list(client.get_messages())
+        self.assertIsInstance(ctx.exception.__cause__, osc_packet.ParseError)
 
 
 if __name__ == "__main__":
