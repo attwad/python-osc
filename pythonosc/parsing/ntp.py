@@ -9,8 +9,8 @@ from typing import NamedTuple
 IMMEDIATELY = struct.pack(">Q", 1)
 
 # timetag * (1 / 2 ** 32) == l32bits + (r32bits / 1 ** 32)
-_NTP_TIMESTAMP_TO_SECONDS = 1.0 / 2.0**32.0
-_SECONDS_TO_NTP_TIMESTAMP = 2.0**32.0
+_NTP_TIMESTAMP_TO_SECONDS: float = 1.0 / (1 << 32)
+_SECONDS_TO_NTP_TIMESTAMP: float = float(1 << 32)
 
 # From NTP lib.
 _SYSTEM_EPOCH = datetime.date(*time.gmtime(0)[0:3])
