@@ -85,15 +85,10 @@ def _validate_max_buffer_size(max_buffer_size: int) -> int:
 
 
 class TCPHandler(socketserver.BaseRequestHandler):
-    """Handles correct OSC messages.
+    """Handles incoming framed OSC messages over a TCP connection.
 
-    Whether this will be run on its own thread, the server's or a whole new
-    process depends on the server you instantiated, look at their documentation.
-
-    This method is called after a basic sanity check was done on the datagram,
-    basically whether this datagram looks like an osc message or bundle,
-    if not the server won't even bother to call it and so no new
-    threads/processes will be spawned.
+    Whether this runs on the main thread, a worker thread, or a forked process
+    depends on the :class:`OSCTCPServer` subclass being used.
     """
 
     def handle(self) -> None:
@@ -253,6 +248,8 @@ class AsyncOSCTCPServer:
         self.framing = get_framing(mode)
         self.max_buffer_size = _validate_max_buffer_size(max_buffer_size)
         self._server: asyncio.Server | None = None
+        self._client_writers: set[asyncio.StreamWriter] = set()
+        self._client_tasks: set[asyncio.Task[object]] = set()
 
     async def __aenter__(self) -> Self:
         return self
@@ -281,19 +278,36 @@ class AsyncOSCTCPServer:
         server = self._server
         self._server = None
         server.close()
+        for writer in list(self._client_writers):
+            writer.close()
+        if hasattr(server, "close_clients"):
+            server.close_clients()
+        current_task = asyncio.current_task()
+        tasks = [t for t in list(self._client_tasks) if t is not current_task]
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
         await server.wait_closed()
 
     async def handle(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
+        task = asyncio.current_task()
+        self._client_writers.add(writer)
+        if task is not None:
+            self._client_tasks.add(task)
         try:
             await self._handle(reader, writer)
         finally:
+            self._client_writers.discard(writer)
+            if task is not None:
+                self._client_tasks.discard(task)
             if writer.can_write_eof():
                 with suppress(OSError):
                     writer.write_eof()
             writer.close()
-            with suppress(OSError):
+            with suppress(OSError, asyncio.CancelledError):
                 await writer.wait_closed()
 
     async def _handle(

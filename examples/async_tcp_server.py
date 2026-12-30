@@ -1,5 +1,6 @@
 import argparse
 import asyncio
+import contextlib
 import logging
 
 from pythonosc.dispatcher import Dispatcher
@@ -34,12 +35,27 @@ async def init_main():
     )
     args = parser.parse_args()
 
-    async with (
-        AsyncOSCTCPServer(args.ip, args.port, dispatcher, mode=args.mode) as server,
-        asyncio.TaskGroup() as tg,
-    ):
-        tg.create_task(server.start())
-        tg.create_task(loop())
+    async with AsyncOSCTCPServer(
+        args.ip, args.port, dispatcher, mode=args.mode
+    ) as server:
+        server_task = asyncio.create_task(server.start())
+        loop_task = asyncio.create_task(loop())
+        try:
+            done, _ = await asyncio.wait(
+                {server_task, loop_task}, return_when=asyncio.FIRST_COMPLETED
+            )
+        finally:
+            if not loop_task.done():
+                loop_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await loop_task
+            await server.stop()
+            if not server_task.done():
+                server_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await server_task
+        for task in done:
+            task.result()
 
 
 if __name__ == "__main__":

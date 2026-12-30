@@ -105,16 +105,21 @@ class FramingParser:
 
     Args:
         framing: Strategy used to decode buffered stream data.
-        max_buffer_size: Maximum size of the internal buffer (must be a positive integer).
+        max_buffer_size: Maximum size in bytes of unconsumed pending stream data
+            (including framing delimiters; must be a positive integer).
 
     Raises:
-        ValueError: If ``max_buffer_size`` is a ``bool`` or less than or equal to zero.
+        ValueError: If ``max_buffer_size`` is not a positive ``int`` (or is a ``bool``).
     """
 
     __slots__ = ("buf", "framing", "max_buffer_size", "start")
 
     def __init__(self, framing: Framing, max_buffer_size: int = 1048576) -> None:
-        if isinstance(max_buffer_size, bool) or max_buffer_size <= 0:
+        if (
+            isinstance(max_buffer_size, bool)
+            or not isinstance(max_buffer_size, int)
+            or max_buffer_size <= 0
+        ):
             raise ValueError(
                 f"max_buffer_size must be a positive integer, got {max_buffer_size!r}"
             )
@@ -126,37 +131,75 @@ class FramingParser:
     def feed(self, chunk: bytes | bytearray | memoryview) -> list[bytes]:
         """Append stream data to the internal buffer and return any complete OSC datagrams.
 
+        Chunks larger than ``max_buffer_size`` are processed incrementally so
+        multiple valid pipelined frames in a single read succeed as long as
+        unconsumed pending bytes never exceed ``max_buffer_size``. On a framing
+        or buffer-overflow error, the internal buffer is reset (discarding the
+        failing chunk and any buffered partial frame) before re-raising.
+
         Args:
             chunk: Newly received bytes from the stream.
 
         Returns:
             A list of complete, decoded OSC datagrams.
+
+        Raises:
+            ValueError: If unconsumed pending bytes would exceed ``max_buffer_size``.
         """
+        with memoryview(chunk) as raw:
+            view: memoryview | bytes = (
+                raw.cast("B") if raw.c_contiguous else raw.tobytes()
+            )
+            try:
+                offset = 0
+                chunk_len = len(view)
+                all_messages: list[bytes] = []
 
-        new_buf_len = len(self.buf) + len(chunk)
+                while True:
+                    pending = len(self.buf) - self.start
+                    space = self.max_buffer_size - pending
+                    if offset < chunk_len:
+                        if space <= 0:
+                            oversize = pending + chunk_len - offset
+                            self.reset()
+                            raise ValueError(
+                                f"Buffer is too large: {oversize} > {self.max_buffer_size}"
+                            )
+                        take = min(space, chunk_len - offset)
+                        if len(self.buf) + take > self.max_buffer_size:
+                            del self.buf[: self.start]
+                            self.start = 0
+                        self.buf.extend(view[offset : offset + take])
+                        offset += take
 
-        if (pending := new_buf_len - self.start) > self.max_buffer_size:
-            raise ValueError(f"Buffer is too large: {pending} > {self.max_buffer_size}")
+                    try:
+                        messages, consumed = self.framing.decode_stream(
+                            self.buf, self.start
+                        )
+                    except Exception:
+                        self.reset()
+                        raise
 
-        if new_buf_len > self.max_buffer_size:
-            del self.buf[: self.start]
-            self.start = 0
+                    available = len(self.buf) - self.start
 
-        self.buf.extend(chunk)
+                    assert 0 <= consumed <= available, (
+                        f"misbehaving framing decoder: {consumed=} {available=}"
+                    )
 
-        messages, consumed = self.framing.decode_stream(self.buf, self.start)
-        available = len(self.buf) - self.start
+                    self.start += consumed
+                    if self.start == len(self.buf):
+                        del self.buf[:]
+                        self.start = 0
 
-        assert 0 <= consumed <= available, (
-            f"misbehaving framing decoder: {consumed=} {available=}"
-        )
+                    all_messages.extend(messages)
 
-        self.start += consumed
-        if self.start == len(self.buf):
-            del self.buf[:]
-            self.start = 0
+                    if offset >= chunk_len:
+                        break
 
-        return messages
+                return all_messages
+            finally:
+                if isinstance(view, memoryview):
+                    view.release()
 
     @property
     def remaining(self) -> bytes:

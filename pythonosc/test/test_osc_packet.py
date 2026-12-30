@@ -72,6 +72,29 @@ class TestOscPacket(unittest.TestCase):
             self.assertEqual(original.timetag, replaced.timetag)
             self.assertEqual(original.timestamp, replaced.timestamp)
 
+        # Custom TimedMessage subclasses with their own __new__ signature work too.
+        class CustomTimedMessage(osc_packet.TimedMessage):
+            source: str
+
+            def __new__(
+                cls,
+                time: float,
+                message: osc_message.OscMessage,
+                source: str = "udp",
+            ) -> "CustomTimedMessage":
+                self = super().__new__(cls, time, message)
+                self.source = source
+                return self
+
+        sub = CustomTimedMessage(1.0, build_msg("/sub"), "tcp")
+        sub.timetag = original.timetag
+        sub.timestamp = original.timestamp
+        sub_replaced = sub._replace(time=2.0)
+        self.assertIsInstance(sub_replaced, CustomTimedMessage)
+        self.assertEqual(sub_replaced.time, 2.0)
+        self.assertEqual(sub_replaced.timetag, original.timetag)
+        self.assertEqual(sub_replaced.timestamp, original.timestamp)
+
     def test_make_without_bundle_metadata(self):
         timed = osc_packet.TimedMessage._make((1.0, build_msg("/note")))
         self.assertIsNone(timed.timetag)

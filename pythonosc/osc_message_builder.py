@@ -108,11 +108,23 @@ class OscMessageBuilder:
         return self._args
 
     def _valid_type(self, arg_type: object) -> bool:
-        if isinstance(arg_type, str):
-            return arg_type in self._SUPPORTED_ARG_TYPES
-        elif isinstance(arg_type, list):
-            return all(self._valid_type(sub_type) for sub_type in arg_type)
-        return False
+        stack: list[tuple[object, int]] = [(arg_type, 0)]
+        while stack:
+            current, depth = stack.pop()
+            if isinstance(current, str):
+                if current not in self._SUPPORTED_ARG_TYPES:
+                    return False
+            elif isinstance(current, list):
+                next_depth = depth + 1
+                if next_depth > osc_message.MAX_ARRAY_DEPTH:
+                    raise ValueError(
+                        f"Array nesting depth exceeds maximum of {osc_message.MAX_ARRAY_DEPTH}"
+                    )
+                for sub_type in current:
+                    stack.append((sub_type, next_depth))
+            else:
+                return False
+        return True
 
     def add_arg(
         self, arg_value: ArgValue, arg_type: str | list[Any] | None = None
@@ -126,7 +138,8 @@ class OscMessageBuilder:
                 the type is inferred from ``arg_value``.
 
         Raises:
-            ValueError: If the type is not supported or does not match ``arg_value``.
+            ValueError: If the type is not supported, does not match ``arg_value``,
+                or exceeds :data:`~pythonosc.osc_message.MAX_ARRAY_DEPTH`.
         """
         if arg_type is not None and not self._valid_type(arg_type):
             raise ValueError(
@@ -134,7 +147,17 @@ class OscMessageBuilder:
             )
         if arg_type is None:
             arg_type = self._get_arg_type(arg_value)
+        self._add_arg(arg_value, arg_type, depth=0)
+
+    def _add_arg(
+        self, arg_value: ArgValue, arg_type: str | list[Any], *, depth: int
+    ) -> None:
         if isinstance(arg_type, list):
+            next_depth = depth + 1
+            if next_depth > osc_message.MAX_ARRAY_DEPTH:
+                raise ValueError(
+                    f"Array nesting depth exceeds maximum of {osc_message.MAX_ARRAY_DEPTH}"
+                )
             if not isinstance(arg_value, (list, tuple)):
                 raise ValueError(
                     "arg_value must be a list or tuple when arg_type is a list"
@@ -148,9 +171,9 @@ class OscMessageBuilder:
             try:
                 self._args.append((self.ARG_TYPE_ARRAY_START, None))
                 for v, t in zip(arg_value, arg_type, strict=True):
-                    self.add_arg(v, t)
+                    self._add_arg(v, t, depth=next_depth)
                 self._args.append((self.ARG_TYPE_ARRAY_STOP, None))
-            except ValueError:
+            except BaseException:
                 del self._args[start_len:]
                 raise
         else:
@@ -158,13 +181,14 @@ class OscMessageBuilder:
 
     # The return type here is actually Union[str, List[<self>]], however there
     # is no annotation for a recursive type like this.
-    def _get_arg_type(self, arg_value: ArgValue) -> str | Any:
+    def _get_arg_type(self, arg_value: ArgValue, *, _depth: int = 0) -> str | Any:
         """Guess the type of a value.
 
         Args:
           - arg_value: The value to guess the type of.
         Raises:
-          - ValueError: if the type is not supported.
+          - ValueError: if the type is not supported or array nesting exceeds
+            :data:`~pythonosc.osc_message.MAX_ARRAY_DEPTH`.
         """
         if isinstance(arg_value, str):
             arg_type: str | Any = self.ARG_TYPE_STRING
@@ -188,7 +212,12 @@ class OscMessageBuilder:
         elif isinstance(arg_value, osc_types.MidiPacket):
             arg_type = self.ARG_TYPE_MIDI
         elif isinstance(arg_value, (list, tuple)):
-            arg_type = [self._get_arg_type(v) for v in arg_value]
+            next_depth = _depth + 1
+            if next_depth > osc_message.MAX_ARRAY_DEPTH:
+                raise ValueError(
+                    f"Array nesting depth exceeds maximum of {osc_message.MAX_ARRAY_DEPTH}"
+                )
+            arg_type = [self._get_arg_type(v, _depth=next_depth) for v in arg_value]
         elif arg_value is None:
             arg_type = self.ARG_TYPE_NIL
         else:
@@ -316,8 +345,8 @@ class OscMessageBuilder:
                     raise BuildError(f"Incorrect parameter type found {arg_type}")
 
             return osc_message.OscMessage(b"".join(parts))
-        except osc_types.BuildError as be:
-            raise BuildError(f"Could not build the message: {be}") from be
+        except (osc_types.BuildError, osc_message.ParseError) as err:
+            raise BuildError(f"Could not build the message: {err}") from err
 
 
 def build_msg(

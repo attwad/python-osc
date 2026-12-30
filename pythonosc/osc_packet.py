@@ -3,12 +3,20 @@
 It lets you access easily to OscMessage and OscBundle instances in the packet.
 """
 
+import enum
 import time
 from collections.abc import Iterator
-from typing import Any, NamedTuple, Self
+from typing import Final, Literal, NamedTuple, Self
 
 from pythonosc import osc_bundle, osc_message
 from pythonosc.parsing import ntp, osc_types
+
+
+class _Unset(enum.Enum):
+    UNSET = object()
+
+
+_UNSET: Final = _Unset.UNSET
 
 
 class _TimedMessageBase(NamedTuple):
@@ -44,8 +52,16 @@ class TimedMessage(_TimedMessageBase):
         self.timestamp = timestamp
         return self
 
-    def _replace(self, **changes: Any) -> Self:
-        result = super()._replace(**changes)
+    def _replace(
+        self,
+        /,
+        *,
+        time: float | Literal[_Unset.UNSET] = _UNSET,
+        message: osc_message.OscMessage | Literal[_Unset.UNSET] = _UNSET,
+    ) -> Self:
+        new_time = self.time if time is _UNSET else time
+        new_message = self.message if message is _UNSET else message
+        result = super()._replace(time=new_time, message=new_message)
         result.timetag = self.timetag
         result.timestamp = self.timestamp
         return result
