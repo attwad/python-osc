@@ -6,6 +6,9 @@ import re
 #: Matches characters/sequences that indicate an OSC address pattern rather than an exact address.
 PATTERN_META_RE = re.compile(r"[*?\[{]|//")
 
+#: Maximum number of NFA states allowed when compiling an untrusted OSC address pattern.
+MAX_PATTERN_STATES = 1024
+
 _MATCH_LITERAL = 0
 _MATCH_NON_SLASH = 1
 _MATCH_CHARSET = 2
@@ -20,112 +23,148 @@ def _match_charset(ch: str, charset: _CharSetData) -> bool:
     return not matched if negated else matched
 
 
-class CompiledAddressPattern:
-    """Non-backtracking Thompson bitmask NFA matcher for OSC 1.0/1.1 address patterns."""
+def _add_closure(
+    state: int,
+    eps_edges: tuple[tuple[int, ...], ...],
+    visited: list[int],
+    gen: int,
+    out: list[int],
+) -> None:
+    if visited[state] == gen:
+        return
+    visited[state] = gen
+    out.append(state)
+    edges = eps_edges[state]
+    if edges:
+        stack = list(edges)
+        while stack:
+            cur = stack.pop()
+            if visited[cur] != gen:
+                visited[cur] = gen
+                out.append(cur)
+                if eps_edges[cur]:
+                    stack.extend(eps_edges[cur])
 
-    __slots__ = ("_accept_bit", "_start_mask", "_trans_mask", "_transitions")
+
+class CompiledAddressPattern:
+    """Non-backtracking Thompson NFA matcher for OSC 1.0/1.1 address patterns."""
+
+    __slots__ = (
+        "_accept_state",
+        "_eps_edges",
+        "_num_states",
+        "_start_states",
+        "_transitions",
+    )
 
     def __init__(
         self,
-        start_mask: int,
-        accept_bit: int,
-        trans_mask: int,
+        num_states: int,
+        accept_state: int,
+        start_states: tuple[int, ...],
+        eps_edges: tuple[tuple[int, ...], ...],
         transitions: tuple[_Transition | None, ...],
     ) -> None:
-        self._start_mask = start_mask
-        self._accept_bit = accept_bit
-        self._trans_mask = trans_mask
+        self._num_states = num_states
+        self._accept_state = accept_state
+        self._start_states = start_states
+        self._eps_edges = eps_edges
         self._transitions = transitions
 
     def match(self, address: str) -> bool:
         """Return ``True`` if ``address`` matches the compiled OSC pattern."""
-        active = self._start_mask
-        trans_mask = self._trans_mask
+        active = list(self._start_states)
+        eps_edges = self._eps_edges
         transitions = self._transitions
+        visited = [0] * self._num_states
+        gen = 0
+
         for ch in address:
-            next_active = 0
-            bits = active & trans_mask
-            while bits:
-                lsb = bits & -bits
-                state = lsb.bit_length() - 1
-                bits ^= lsb
+            gen += 1
+            next_active: list[int] = []
+            for state in active:
                 trans = transitions[state]
-                assert trans is not None
-                kind, data, target_mask = trans
+                if trans is None:
+                    continue
+                kind, data, target = trans
                 if kind == _MATCH_LITERAL:
                     if ch == data:
-                        next_active |= target_mask
+                        _add_closure(target, eps_edges, visited, gen, next_active)
                 elif kind == _MATCH_NON_SLASH:
                     if ch != "/":
-                        next_active |= target_mask
+                        _add_closure(target, eps_edges, visited, gen, next_active)
                 else:
                     assert isinstance(data, tuple)
                     if ch != "/" and _match_charset(ch, data):
-                        next_active |= target_mask
+                        _add_closure(target, eps_edges, visited, gen, next_active)
             if not next_active:
                 return False
             active = next_active
-        return bool(active & self._accept_bit)
+
+        return self._accept_state in active
 
 
 class CompiledWildcardAddress:
     """Linear-time matcher for server-side mapped addresses containing ``*``."""
 
-    __slots__ = ("_pattern",)
+    __slots__ = ("_parts",)
 
     def __init__(self, pattern: str) -> None:
-        self._pattern = re.sub(r"\*+", "*", pattern)
+        collapsed = re.sub(r"\*+", "*", pattern)
+        self._parts = tuple(collapsed.split("*"))
 
-    def match(self, address: str) -> str | None:
-        """Return ``address`` if it matches the wildcard pattern, else ``None``."""
-        pat = self._pattern
-        p_len = len(pat)
-        s_len = len(address)
-        pi = 0
-        si = 0
-        star_pi = -1
-        star_si = 0
-        while si < s_len:
-            if pi < p_len and pat[pi] == "*":
-                star_pi = pi
-                star_si = si
-                pi += 1
-            elif pi < p_len and pat[pi] == address[si]:
-                pi += 1
-                si += 1
-            elif star_pi != -1 and address[star_si] != "\n":
-                star_si += 1
-                si = star_si
-                pi = star_pi + 1
-            else:
-                return None
-        while pi < p_len and pat[pi] == "*":
-            pi += 1
-        return address if pi == p_len else None
+    def match(self, address: str) -> bool:
+        """Return ``True`` if ``address`` matches the wildcard pattern."""
+        parts = self._parts
+        if len(parts) == 1:
+            return address == parts[0]
+
+        prefix = parts[0]
+        suffix = parts[-1]
+        if len(address) < len(prefix) + len(suffix):
+            return False
+        if not address.startswith(prefix) or not address.endswith(suffix):
+            return False
+
+        cur = len(prefix)
+        end = len(address) - len(suffix)
+        for part in parts[1:-1]:
+            pos = address.find(part, cur, end)
+            if pos == -1 or "\n" in address[cur:pos]:
+                return False
+            cur = pos + len(part)
+
+        return "\n" not in address[cur:end]
 
 
 @functools.lru_cache(maxsize=1024)
 def compile_address_pattern(address_pattern: str) -> CompiledAddressPattern | None:
-    """Convert an OSC Address Pattern to a non-backtracking NFA matcher.
+    """Convert an OSC Address Pattern to a non-backtracking Thompson NFA matcher.
 
     Supports OSC 1.0 pattern syntax (``*``, ``?``, ``[...]``, ``{...}``) and
     the OSC 1.1 ``//`` operator (Freed & Schmeder, NIME 2009), which matches
     zero or more OSC containers separated by ``/``.
 
-    Returns ``None`` if ``address_pattern`` is syntactically invalid.
+    Returns ``None`` if ``address_pattern`` is syntactically invalid or exceeds
+    :data:`MAX_PATTERN_STATES` NFA states.
 
     Spec: https://opensoundcontrol.stanford.edu/spec-1_0.html#osc-address-patterns
     """
-    raw_transitions: list[tuple[int, str | _CharSetData | None, int] | None] = []
+    raw_transitions: list[_Transition | None] = []
     eps_edges: list[list[int]] = []
 
-    def new_state() -> int:
+    def new_state() -> int | None:
         state_id = len(raw_transitions)
+        if state_id >= MAX_PATTERN_STATES:
+            return None
         raw_transitions.append(None)
         eps_edges.append([])
         return state_id
 
-    current = new_state()
+    first = new_state()
+    assert first is not None
+    current = first
+    prev_was_star = False
     i = 0
     pat_len = len(address_pattern)
     while i < pat_len:
@@ -137,6 +176,8 @@ def compile_address_pattern(address_pattern: str) -> CompiledAddressPattern | No
             c_state = new_state()
             d = new_state()
             nxt = new_state()
+            if b is None or c_state is None or d is None or nxt is None:
+                return None
             raw_transitions[current] = (_MATCH_LITERAL, "/", b)
             eps_edges[b].append(nxt)
             raw_transitions[b] = (_MATCH_NON_SLASH, None, c_state)
@@ -144,17 +185,25 @@ def compile_address_pattern(address_pattern: str) -> CompiledAddressPattern | No
             eps_edges[c_state].append(d)
             raw_transitions[d] = (_MATCH_LITERAL, "/", b)
             current = nxt
+            prev_was_star = False
         elif c == "*":
             while i + 1 < pat_len and address_pattern[i + 1] == "*":
                 i += 1
-            nxt = new_state()
-            raw_transitions[current] = (_MATCH_NON_SLASH, None, current)
-            eps_edges[current].append(nxt)
-            current = nxt
+            if not prev_was_star:
+                nxt = new_state()
+                if nxt is None:
+                    return None
+                raw_transitions[current] = (_MATCH_NON_SLASH, None, current)
+                eps_edges[current].append(nxt)
+                current = nxt
+                prev_was_star = True
         elif c == "?":
             nxt = new_state()
+            if nxt is None:
+                return None
             raw_transitions[current] = (_MATCH_NON_SLASH, None, nxt)
             current = nxt
+            prev_was_star = False
         elif c == "[":
             i += 1
             negated = False
@@ -194,12 +243,15 @@ def compile_address_pattern(address_pattern: str) -> CompiledAddressPattern | No
             if last_char is not None:
                 chars.add(last_char)
             nxt = new_state()
+            if nxt is None:
+                return None
             raw_transitions[current] = (
                 _MATCH_CHARSET,
                 (negated, frozenset(chars), tuple(ranges)),
                 nxt,
             )
             current = nxt
+            prev_was_star = False
         elif c == "{":
             i += 1
             alts: list[str] = []
@@ -215,48 +267,56 @@ def compile_address_pattern(address_pattern: str) -> CompiledAddressPattern | No
             if i >= pat_len:
                 return None
             alts.append(address_pattern[alt_start:i])
+            unique_alts = list(dict.fromkeys(alts))
+            if unique_alts == [""]:
+                # Empty-only brace expression `{}` / `{,}` matches empty string only;
+                # skip allocating states so surrounding `*` still collapse.
+                i += 1
+                continue
             nxt = new_state()
-            for alt in dict.fromkeys(alts):
+            if nxt is None:
+                return None
+            for alt in unique_alts:
                 if not alt:
                     eps_edges[current].append(nxt)
                 else:
                     prev = new_state()
+                    if prev is None:
+                        return None
                     eps_edges[current].append(prev)
                     for idx, alt_ch in enumerate(alt):
-                        target = nxt if idx == len(alt) - 1 else new_state()
+                        if idx == len(alt) - 1:
+                            target = nxt
+                        else:
+                            next_node = new_state()
+                            if next_node is None:
+                                return None
+                            target = next_node
                         raw_transitions[prev] = (_MATCH_LITERAL, alt_ch, target)
                         prev = target
             current = nxt
+            prev_was_star = False
         else:
             nxt = new_state()
+            if nxt is None:
+                return None
             raw_transitions[current] = (_MATCH_LITERAL, c, nxt)
             current = nxt
+            prev_was_star = False
         i += 1
 
     accept_state = current
     num_states = len(raw_transitions)
-    # Every epsilon edge points strictly to a higher state ID, so reverse order
-    # computes all epsilon closures in O(states + edges).
-    closures: list[int] = [0] * num_states
-    for state in range(num_states - 1, -1, -1):
-        mask = 1 << state
-        for nxt_state in eps_edges[state]:
-            mask |= closures[nxt_state]
-        closures[state] = mask
-
-    trans_mask = 0
-    compiled_transitions: list[_Transition | None] = [None] * num_states
-    for state, raw in enumerate(raw_transitions):
-        if raw is not None:
-            kind, data, target = raw
-            compiled_transitions[state] = (kind, data, closures[target])
-            trans_mask |= 1 << state
+    eps_tuple = tuple(tuple(edges) for edges in eps_edges)
+    start_states: list[int] = []
+    _add_closure(0, eps_tuple, [0] * num_states, 1, start_states)
 
     return CompiledAddressPattern(
-        start_mask=closures[0],
-        accept_bit=1 << accept_state,
-        trans_mask=trans_mask,
-        transitions=tuple(compiled_transitions),
+        num_states=num_states,
+        accept_state=accept_state,
+        start_states=tuple(start_states),
+        eps_edges=eps_tuple,
+        transitions=tuple(raw_transitions),
     )
 
 

@@ -117,17 +117,34 @@ class TestAddressPattern(unittest.TestCase):
 
     def test_wildcard_address_matcher(self) -> None:
         compiled = compile_wildcard_address("/foo[bar/*")
-        self.assertEqual(compiled.match("/foo[bar/1/2"), "/foo[bar/1/2")
-        self.assertIsNone(compiled.match("/foob/1"))
-        self.assertIsNone(compiled.match("/foo[bar/1\n"))
+        self.assertTrue(compiled.match("/foo[bar/1/2"))
+        self.assertFalse(compiled.match("/foob/1"))
+        self.assertFalse(compiled.match("/foo[bar/1\n"))
+
+        # Empty address matches catch-all '*' as truthy True.
+        catch_all = compile_wildcard_address("*")
+        self.assertTrue(catch_all.match(""))
+        self.assertTrue(catch_all.match("/anything"))
+        self.assertFalse(catch_all.match("\n"))
+
+        # Exact wildcard pattern with no '*'.
+        exact = compile_wildcard_address("/exact")
+        self.assertTrue(exact.match("/exact"))
+        self.assertFalse(exact.match("/other"))
 
         # Literal newline in pattern still matches literal newline, while '*' does not.
         nl_pat = compile_wildcard_address("/a*\nb")
-        self.assertEqual(nl_pat.match("/ax\nb"), "/ax\nb")
-        self.assertIsNone(nl_pat.match("/ax\n\nb"))
+        self.assertTrue(nl_pat.match("/ax\nb"))
+        self.assertFalse(nl_pat.match("/ax\n\nb"))
 
         multi_star = compile_wildcard_address("/a***b")
-        self.assertEqual(multi_star.match("/a/x/y/b"), "/a/x/y/b")
+        self.assertTrue(multi_star.match("/a/x/y/b"))
+
+        # Middle literal chunk with newline before it must fail.
+        mid = compile_wildcard_address("/a*b*c")
+        self.assertTrue(mid.match("/axbyc"))
+        self.assertFalse(mid.match("/ax\nbyc"))
+        self.assertFalse(mid.match("/axb\nyc"))
 
     def test_cache_reuse_and_bounds(self) -> None:
         compile_address_pattern.cache_clear()
@@ -147,6 +164,7 @@ class TestAddressPattern(unittest.TestCase):
             ("/" + "*a" * 30 + "*b", "/" + "a" * 35 + "c"),
             ("//a" * 35 + "//b", "/a" * 35 + "/c"),
             ("/" + "{a,aa}" * 35 + "b", "/" + "a" * 35 + "c"),
+            ("/" + "*{}" * 20000 + "x", "/" + "a" * 80 + "y"),
         ]
         for pattern, target in cases:
             with self.subTest(pattern=pattern[:24]):
@@ -156,10 +174,27 @@ class TestAddressPattern(unittest.TestCase):
                 self.assertFalse(compiled.match(target))
                 self.assertLess(time.monotonic() - start, 0.5)
 
+        # Patterns exceeding MAX_PATTERN_STATES are rejected quickly without OOM.
+        for huge in (
+            "/*" + "a" * 60000,
+            "/" + "{a,}" * 20000,
+            "//" * 2 + "a" * 5000,
+        ):
+            with self.subTest(huge=huge[:20]):
+                start = time.monotonic()
+                self.assertIsNone(compile_address_pattern(huge))
+                self.assertLess(time.monotonic() - start, 0.2)
+
+        # Wildcard matcher runs in linear time even with long repeated prefixes.
         start = time.monotonic()
-        wild = compile_wildcard_address("/" + "*a" * 30 + "*b")
-        self.assertIsNone(wild.match("/" + "a" * 35 + "c"))
-        self.assertLess(time.monotonic() - start, 0.5)
+        wild = compile_wildcard_address("/*" + "a" * 2000 + "b")
+        self.assertFalse(wild.match("/" + "a" * 8000))
+        self.assertLess(time.monotonic() - start, 0.2)
+
+        start = time.monotonic()
+        wild_many = compile_wildcard_address("/" + "*a" * 30 + "*b")
+        self.assertFalse(wild_many.match("/" + "a" * 35 + "c"))
+        self.assertLess(time.monotonic() - start, 0.2)
 
 
 if __name__ == "__main__":

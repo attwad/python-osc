@@ -585,8 +585,8 @@ class TestDispatcher(unittest.IsolatedAsyncioTestCase):
         # Unclosed '[' in a mapped wildcard address is escaped cleanly without re.error,
         # while an incoming address with an unclosed '[' is rejected as an invalid pattern.
         compiled = _compile_wildcard_address("/foo[bar/*")
-        self.assertIsNotNone(compiled.match("/foo[bar/1"))
-        self.assertIsNone(compiled.match("/foob/1"))
+        self.assertTrue(compiled.match("/foo[bar/1"))
+        self.assertFalse(compiled.match("/foob/1"))
         disp_bracket = Dispatcher()
         disp_bracket.map("/foo[bar/*", _DummyHandler(1))
         self.assertEqual([], list(disp_bracket.handlers_for_address("/foob/1")))
@@ -1299,6 +1299,14 @@ class TestDispatcher(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual([], list(disp.handlers_for_address(pattern)))
                 elapsed = time.monotonic() - start
                 self.assertLess(elapsed, 0.5)
+
+        # Catch-all '*' matches empty address string.
+        catch_all_disp = Dispatcher()
+        catch_all_disp.map("*", _DummyHandler(1))
+        self.sortAndAssertSequenceEqual(
+            [Handler(_DummyHandler(1), [])],
+            catch_all_disp.handlers_for_address(""),
+        )
 
         # Server-side mapped wildcard addresses also avoid exponential backtracking.
         wildcard_disp = Dispatcher()
