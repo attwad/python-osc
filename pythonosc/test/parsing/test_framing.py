@@ -206,7 +206,37 @@ class TestFramingParser:
         parser.feed(b"[test]")
 
         with raises(ValueError, match="Buffer is too large: 18 > 16"):
-            parser.feed(b"[test]" * 3)
+            parser.feed(b"[" + b"x" * 16 + b"]")
+
+    @mark.parametrize(
+        "framing",
+        [SquareFraming(), SLIPFraming(), BinaryLengthFraming()],
+    )
+    def test_pipelined_valid_frames_exceeding_max_buffer_size_in_single_chunk(
+        self, framing: Framing
+    ) -> None:
+        parser = FramingParser(framing, max_buffer_size=16)
+        payload = b"".join(framing.encode(f"m{i}".encode()) for i in range(10))
+        assert len(payload) > 16
+        assert parser.feed(payload) == [f"m{i}".encode() for i in range(10)]
+        assert parser.remaining == b""
+        assert len(parser.buf) == 0
+
+    def test_partial_frame_completing_at_max_buffer_size_followed_by_next(
+        self, parser: FramingParser
+    ) -> None:
+        # 10-byte partial frame + 6 bytes completing a 16-byte frame + 4-byte second frame.
+        assert parser.feed(b"[123456789") == []
+        assert parser.feed(b"01234][ok]") == [b"12345678901234", b"ok"]
+        assert parser.remaining == b""
+
+    def test_slip_protocol_error_clears_buffer(self) -> None:
+        parser = FramingParser(SLIP_FRAMING, max_buffer_size=64)
+        parser.feed(b"\xc0bad" + slip.ESC)
+        with raises(slip.ProtocolError):
+            parser.feed(b"\x00\xc0")
+        assert parser.remaining == b""
+        assert parser.feed(SLIP_FRAMING.encode(b"ok")) == [b"ok"]
 
     def test_compaction(self, parser: FramingParser) -> None:
         for _ in range(4):

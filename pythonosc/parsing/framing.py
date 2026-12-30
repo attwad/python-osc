@@ -132,31 +132,49 @@ class FramingParser:
         Returns:
             A list of complete, decoded OSC datagrams.
         """
+        view = memoryview(chunk)
+        offset = 0
+        chunk_len = len(view)
+        all_messages: list[bytes] = []
 
-        new_buf_len = len(self.buf) + len(chunk)
+        while True:
+            pending = len(self.buf) - self.start
+            space = self.max_buffer_size - pending
+            if offset < chunk_len:
+                if space == 0:
+                    raise ValueError(
+                        f"Buffer is too large: {pending + chunk_len - offset} > {self.max_buffer_size}"
+                    )
+                take = min(space, chunk_len - offset)
+                if len(self.buf) + take > self.max_buffer_size:
+                    del self.buf[: self.start]
+                    self.start = 0
+                self.buf.extend(view[offset : offset + take])
+                offset += take
 
-        if (pending := new_buf_len - self.start) > self.max_buffer_size:
-            raise ValueError(f"Buffer is too large: {pending} > {self.max_buffer_size}")
+            try:
+                messages, consumed = self.framing.decode_stream(self.buf, self.start)
+            except Exception:
+                self.reset()
+                raise
 
-        if new_buf_len > self.max_buffer_size:
-            del self.buf[: self.start]
-            self.start = 0
+            available = len(self.buf) - self.start
 
-        self.buf.extend(chunk)
+            assert 0 <= consumed <= available, (
+                f"misbehaving framing decoder: {consumed=} {available=}"
+            )
 
-        messages, consumed = self.framing.decode_stream(self.buf, self.start)
-        available = len(self.buf) - self.start
+            self.start += consumed
+            if self.start == len(self.buf):
+                del self.buf[:]
+                self.start = 0
 
-        assert 0 <= consumed <= available, (
-            f"misbehaving framing decoder: {consumed=} {available=}"
-        )
+            all_messages.extend(messages)
 
-        self.start += consumed
-        if self.start == len(self.buf):
-            del self.buf[:]
-            self.start = 0
+            if offset >= chunk_len:
+                break
 
-        return messages
+        return all_messages
 
     @property
     def remaining(self) -> bytes:
