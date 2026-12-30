@@ -105,6 +105,7 @@ jobs:
       run: uv build
     - name: Verify package installation and types
       run: |
+        wheel=$(realpath dist/*.whl)
         temp=$(mktemp -d)
         cat <<'EOF' > "$temp/demo.py"
         import pythonosc
@@ -123,5 +124,8 @@ jobs:
         builder.add_arg(42)
         _ = (pkt, disp, builder, Timetag, SimpleUDPClient, SimpleTCPClient, AsyncOSCTCPServer)
         EOF
-        uv run --with ./dist/*.whl --no-project -- python "$temp/demo.py"
-        uv run --with mypy --with ./dist/*.whl --no-project -- mypy --strict "$temp/demo.py"
+        (
+          cd "$temp"
+          uv run --with "$wheel" --no-project -- python demo.py
+          uv run --with mypy --with "$wheel" --no-project -- mypy --strict demo.py
+        )
