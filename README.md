@@ -17,7 +17,7 @@ This library follows the
 - UDP and TCP blocking, threading, forking (POSIX), and `asyncio` server implementations
 - UDP and TCP clients, including `asyncio` support
 - TCP support for OSC 1.0 (length-prefixed) and OSC 1.1 (SLIP) stream framing
-- Support for `int`, `int64`, `float`, `double`, `string`, `blob`, `RGBA`, `MIDI`, `timetag`, `bool`, `nil`, and nested array OSC arguments
+- Support for `int`, `int64`, `float`, `double`, `string`, `symbol`, `char`, `blob`, `RGBA`, `MIDI` (`MidiPacket`), `timetag` (`Timetag` / `ntp.Timestamp`), `bool`, `nil`, `infinitum`/`impulse`, and nested array OSC arguments
 - Thread-safe OSC address pattern dispatcher with callback mapping, bundle timetags (`MessageContext`), and handler responses
 - Extensive unit and property-based test coverage
 

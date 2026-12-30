@@ -73,15 +73,10 @@ def get_framing(mode: str) -> Framing:
 
 
 class TCPHandler(socketserver.BaseRequestHandler):
-    """Handles correct OSC messages.
+    """Handles incoming framed OSC messages over a TCP connection.
 
-    Whether this will be run on its own thread, the server's or a whole new
-    process depends on the server you instantiated, look at their documentation.
-
-    This method is called after a basic sanity check was done on the datagram,
-    basically whether this datagram looks like an osc message or bundle,
-    if not the server won't even bother to call it and so no new
-    threads/processes will be spawned.
+    Whether this runs on the main thread, a worker thread, or a forked process
+    depends on the :class:`OSCTCPServer` subclass being used.
     """
 
     def handle(self) -> None:

@@ -6,7 +6,7 @@ import time
 from collections.abc import AsyncGenerator, Awaitable, Generator, Iterable
 from contextlib import suppress
 from types import TracebackType
-from typing import Any, Self
+from typing import Self
 
 from pythonosc.dispatcher import Dispatcher
 from pythonosc.osc_bundle import OscBundle
@@ -177,23 +177,37 @@ class TCPDispatchClient(SimpleTCPClient):
     """OSC TCP Client that includes a :class:`~pythonosc.dispatcher.Dispatcher` for handling responses and other messages from the server"""
 
     def __init__(
-        self, *args: Any, dispatcher: Dispatcher | None = None, **kwargs: Any
+        self,
+        address: str,
+        port: int,
+        family: socket.AddressFamily = socket.AF_UNSPEC,
+        mode: str = MODE_1_1,
+        timeout: float | None = 30.0,
+        max_buffer_size: int = 1048576,
+        dispatcher: Dispatcher | None = None,
     ) -> None:
         self.dispatcher = dispatcher if dispatcher is not None else Dispatcher()
-        super().__init__(*args, **kwargs)
+        super().__init__(
+            address,
+            port,
+            family=family,
+            mode=mode,
+            timeout=timeout,
+            max_buffer_size=max_buffer_size,
+        )
 
-    def handle_messages(self, timeout_sec: float | None = None) -> None:
-        """Wait ``timeout_sec`` seconds for a message from the server and process each message with the registered
+    def handle_messages(self, timeout: float | None = None) -> None:
+        """Wait ``timeout`` seconds for a message from the server and process each message with the registered
         handlers. Continue until a timeout occurs.
 
         Args:
-            timeout_sec: Time in seconds to wait for a message.
+            timeout: Time in seconds to wait for a message.
         """
-        r = self.receive(timeout_sec)
+        r = self.receive(timeout)
         while r:
             for m in r:
                 self.dispatcher.call_handlers_for_packet(m, (self.address, self.port))
-            r = self.receive(timeout_sec)
+            r = self.receive(timeout)
 
 
 class AsyncTCPClient:
@@ -340,10 +354,24 @@ class AsyncDispatchTCPClient(AsyncSimpleTCPClient):
     """OSC Client that includes a :class:`~pythonosc.dispatcher.Dispatcher` for handling responses and other messages from the server"""
 
     def __init__(
-        self, *args: Any, dispatcher: Dispatcher | None = None, **kwargs: Any
+        self,
+        address: str,
+        port: int,
+        family: socket.AddressFamily = socket.AF_UNSPEC,
+        mode: str = MODE_1_1,
+        timeout: float | None = 30.0,
+        max_buffer_size: int = 1048576,
+        dispatcher: Dispatcher | None = None,
     ) -> None:
         self.dispatcher = dispatcher if dispatcher is not None else Dispatcher()
-        super().__init__(*args, **kwargs)
+        super().__init__(
+            address,
+            port,
+            family=family,
+            mode=mode,
+            timeout=timeout,
+            max_buffer_size=max_buffer_size,
+        )
 
     async def handle_messages(self, timeout: float | None = None) -> None:
         """Wait ``timeout`` seconds for a message from the server and process each message with the registered

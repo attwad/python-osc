@@ -285,7 +285,7 @@ class TestTcpClient(unittest.TestCase):
             "127.0.0.1", 31337, dispatcher=dispatcher
         ) as client:
             client.send_message("/ping", 1)
-            client.handle_messages(timeout_sec=0.1)
+            client.handle_messages(timeout=0.1)
 
         mock_socket.sendall.assert_called_once()
         self.assertEqual(received, [("/reply", 42)])
