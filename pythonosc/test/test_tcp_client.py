@@ -275,7 +275,11 @@ class TestTcpClient(unittest.TestCase):
     def test_tcp_dispatch_client_send_and_handle_messages(self, mock_socket_ctor):
         msg = osc_message_builder.build_msg("/reply", 42)
         mock_socket = mock_socket_ctor.return_value
-        mock_socket.recv.side_effect = [slip.encode(msg.dgram), TimeoutError()]
+        mock_socket.recv.side_effect = [
+            slip.encode(msg.dgram),
+            TimeoutError(),
+            TimeoutError(),
+        ]
 
         received: list[tuple[str, int]] = []
         dispatcher = Dispatcher()
@@ -286,6 +290,10 @@ class TestTcpClient(unittest.TestCase):
         ) as client:
             client.send_message("/ping", 1)
             client.handle_messages(timeout=0.1)
+            with self.assertWarns(DeprecationWarning):
+                client.handle_messages(timeout_sec=0.1)
+            with self.assertRaises(TypeError):
+                client.handle_messages(timeout=0.1, timeout_sec=0.1)
 
         mock_socket.sendall.assert_called_once()
         self.assertEqual(received, [("/reply", 42)])

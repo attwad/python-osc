@@ -54,18 +54,17 @@ class TimedMessage(_TimedMessageBase):
 
     def _replace(
         self,
+        /,
         *,
         time: float | Literal[_Unset.UNSET] = _UNSET,
         message: osc_message.OscMessage | Literal[_Unset.UNSET] = _UNSET,
     ) -> Self:
         new_time = self.time if time is _UNSET else time
         new_message = self.message if message is _UNSET else message
-        return type(self)(
-            new_time,
-            new_message,
-            timetag=self.timetag,
-            timestamp=self.timestamp,
-        )
+        result = super()._replace(time=new_time, message=new_message)
+        result.timetag = self.timetag
+        result.timestamp = self.timestamp
+        return result
 
     __replace__ = _replace
 

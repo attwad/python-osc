@@ -3,6 +3,7 @@
 import asyncio
 import socket
 import time
+import warnings
 from collections.abc import AsyncGenerator, Awaitable, Generator, Iterable
 from contextlib import suppress
 from types import TracebackType
@@ -184,6 +185,7 @@ class TCPDispatchClient(SimpleTCPClient):
         mode: str = MODE_1_1,
         timeout: float | None = 30.0,
         max_buffer_size: int = 1048576,
+        *,
         dispatcher: Dispatcher | None = None,
     ) -> None:
         self.dispatcher = dispatcher if dispatcher is not None else Dispatcher()
@@ -196,13 +198,29 @@ class TCPDispatchClient(SimpleTCPClient):
             max_buffer_size=max_buffer_size,
         )
 
-    def handle_messages(self, timeout: float | None = None) -> None:
+    def handle_messages(
+        self,
+        timeout: float | None = None,
+        *,
+        timeout_sec: float | None = None,
+    ) -> None:
         """Wait ``timeout`` seconds for a message from the server and process each message with the registered
         handlers. Continue until a timeout occurs.
 
         Args:
             timeout: Time in seconds to wait for a message.
+            timeout_sec: Deprecated alias for ``timeout``.
         """
+        if timeout_sec is not None:
+            if timeout is not None:
+                raise TypeError("Specify either 'timeout' or 'timeout_sec', not both")
+            warnings.warn(
+                "TCPDispatchClient.handle_messages() parameter 'timeout_sec' is "
+                "deprecated; use 'timeout' instead.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+            timeout = timeout_sec
         r = self.receive(timeout)
         while r:
             for m in r:
@@ -361,6 +379,7 @@ class AsyncDispatchTCPClient(AsyncSimpleTCPClient):
         mode: str = MODE_1_1,
         timeout: float | None = 30.0,
         max_buffer_size: int = 1048576,
+        *,
         dispatcher: Dispatcher | None = None,
     ) -> None:
         self.dispatcher = dispatcher if dispatcher is not None else Dispatcher()
