@@ -72,6 +72,14 @@ def get_framing(mode: str) -> Framing:
         raise ValueError(f"Unsupported OSC mode: {mode}") from None
 
 
+def _validate_max_buffer_size(max_buffer_size: int) -> int:
+    if isinstance(max_buffer_size, bool) or max_buffer_size <= 0:
+        raise ValueError(
+            f"max_buffer_size must be a positive integer, got {max_buffer_size!r}"
+        )
+    return max_buffer_size
+
+
 class TCPHandler(socketserver.BaseRequestHandler):
     """Handles correct OSC messages.
 
@@ -94,7 +102,7 @@ class TCPHandler(socketserver.BaseRequestHandler):
         while True:
             try:
                 chunk = self.request.recv(16384)
-            except (ConnectionResetError, BrokenPipeError) as exc:
+            except ConnectionError as exc:
                 logger.debug(
                     "TCP connection from %s closed abruptly during recv: %s",
                     self.client_address,
@@ -122,7 +130,7 @@ class TCPHandler(socketserver.BaseRequestHandler):
                     framed = self.server.framing.encode(_build_reply_dgram(r))
                     try:
                         self.request.sendall(framed)
-                    except (ConnectionResetError, BrokenPipeError) as exc:
+                    except ConnectionError as exc:
                         logger.debug(
                             "TCP connection from %s closed abruptly during send: %s",
                             self.client_address,
@@ -163,7 +171,7 @@ class OSCTCPServer(socketserver.TCPServer):
         self.request_queue_size = 300
         self.dispatcher = dispatcher
         self.framing = get_framing(mode)
-        self.max_buffer_size = max_buffer_size
+        self.max_buffer_size = _validate_max_buffer_size(max_buffer_size)
 
         if family is not None:
             self.address_family = family
@@ -239,7 +247,7 @@ class AsyncOSCTCPServer:
         self._server_address = server_address
         self.dispatcher = dispatcher
         self.framing = get_framing(mode)
-        self.max_buffer_size = max_buffer_size
+        self.max_buffer_size = _validate_max_buffer_size(max_buffer_size)
         self._server: asyncio.Server | None = None
 
     async def __aenter__(self) -> Self:
@@ -301,7 +309,7 @@ class AsyncOSCTCPServer:
         while True:
             try:
                 chunk = await reader.read(16384)
-            except (ConnectionResetError, BrokenPipeError) as exc:
+            except ConnectionError as exc:
                 logger.debug(
                     "Async TCP connection from %s closed abruptly during read: %s",
                     client_address,
@@ -330,7 +338,7 @@ class AsyncOSCTCPServer:
                     try:
                         writer.write(framed)
                         await writer.drain()
-                    except (ConnectionResetError, BrokenPipeError) as exc:
+                    except ConnectionError as exc:
                         logger.debug(
                             "Async TCP connection from %s closed abruptly during drain: %s",
                             client_address,

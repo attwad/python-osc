@@ -785,6 +785,43 @@ class TestAsyncTcpClient(unittest.IsolatedAsyncioTestCase):
             self.assertIs(custom_client.dispatcher, falsy_dispatcher)
             self.assertEqual(custom_client._parser.max_buffer_size, 32)
 
+    @mock.patch("asyncio.open_connection")
+    async def test_send_enforces_timeout(self, mock_open_conn):
+        mock_reader = mock.Mock()
+        mock_writer = mock.Mock()
+
+        async def stalled_drain() -> None:
+            await asyncio.sleep(10.0)
+
+        mock_writer.drain = stalled_drain
+        mock_writer.wait_closed = mock.AsyncMock()
+        mock_open_conn.return_value = (mock_reader, mock_writer)
+
+        async with tcp_client.AsyncTCPClient(
+            "127.0.0.1", 31337, timeout=0.05
+        ) as client:
+            with self.assertRaises(TimeoutError):
+                await client.send(osc_message_builder.build_msg("/ping"))
+
+    @mock.patch("asyncio.open_connection")
+    async def test_open_closes_previous_connection_on_reentry(self, mock_open_conn):
+        reader1, writer1 = mock.Mock(), mock.Mock()
+        writer1.can_write_eof.return_value = False
+        writer1.wait_closed = mock.AsyncMock()
+        reader2, writer2 = mock.Mock(), mock.Mock()
+        writer2.can_write_eof.return_value = False
+        writer2.wait_closed = mock.AsyncMock()
+        mock_open_conn.side_effect = [(reader1, writer1), (reader2, writer2)]
+
+        client = tcp_client.AsyncTCPClient("127.0.0.1", 31337)
+        await client.open()
+        await client.open()
+        writer1.close.assert_called_once()
+        writer1.wait_closed.assert_awaited_once()
+        self.assertIs(client.writer, writer2)
+        await client.close()
+        writer2.close.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -15,7 +15,7 @@ class TestUdpClient(unittest.TestCase):
         client.send(msg)
 
         self.assertTrue(mock_socket.sendto.called)
-        mock_socket.sendto.assert_called_once_with(msg.dgram, ("::1", 31337))
+        mock_socket.sendto.assert_called_once_with(msg.dgram, ("::1", 31337, 0, 0))
 
 
 class TestSimpleUdpClient(unittest.TestCase):
@@ -258,6 +258,48 @@ class TestUdpClientInitErrors(unittest.TestCase):
         client = udp_client.UDPClient("localhost", 31337)
         self.assertIs(client._sock, fallback_sock)
         fallback_sock.setblocking.assert_called_once_with(False)
+
+    @mock.patch("socket.socket")
+    @mock.patch("socket.getaddrinfo")
+    def test_init_closes_socket_if_setup_fails(
+        self, mock_getaddrinfo, mock_socket_ctor
+    ):
+        mock_getaddrinfo.return_value = [
+            (socket.AF_INET, socket.SOCK_DGRAM, 0, "", ("127.0.0.1", 31337))
+        ]
+        created_sock = mock.Mock()
+        created_sock.settimeout.side_effect = ValueError("Timeout value out of range")
+        mock_socket_ctor.return_value = created_sock
+
+        with self.assertRaises(ValueError):
+            udp_client.UDPClient("127.0.0.1", 31337, timeout=-1.0)
+        created_sock.close.assert_called_once()
+
+        created_sock2 = mock.Mock()
+        created_sock2.setsockopt.side_effect = OSError("broadcast denied")
+        mock_socket_ctor.return_value = created_sock2
+        with self.assertRaises(OSError):
+            udp_client.UDPClient("127.0.0.1", 31337, allow_broadcast=True)
+        created_sock2.close.assert_called_once()
+
+    @mock.patch("socket.socket")
+    @mock.patch("socket.getaddrinfo")
+    def test_send_uses_resolved_sockaddr_preserving_ipv6_scope_id(
+        self, mock_getaddrinfo, mock_socket_ctor
+    ):
+        resolved_sa = ("fe80::1", 31337, 0, 7)
+        mock_getaddrinfo.return_value = [
+            (socket.AF_INET6, socket.SOCK_DGRAM, 17, "", resolved_sa)
+        ]
+        mock_sock = mock.Mock()
+        mock_socket_ctor.return_value = mock_sock
+
+        client = udp_client.UDPClient("fe80::1%en0", 31337)
+        msg = osc_message_builder.build_msg("/ping")
+        client.send(msg)
+
+        mock_socket_ctor.assert_called_once_with(socket.AF_INET6, socket.SOCK_DGRAM, 17)
+        mock_sock.sendto.assert_called_once_with(msg.dgram, resolved_sa)
 
 
 class TestDispatchClient(unittest.TestCase):
