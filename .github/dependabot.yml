@@ -13,4 +13,3 @@ updates:
       interval: "weekly"
     labels:
       - "dependencies"
-      - "python:uv"

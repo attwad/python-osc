@@ -13,24 +13,28 @@ jobs:
     name: Build and publish to PyPI
     runs-on: ubuntu-latest
     permissions:
+      contents: read
       # IMPORTANT: this permission is mandatory for trusted publishing
       id-token: write
     steps:
       - uses: actions/checkout@v6
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.12"
       - name: Verify tag matches pyproject.toml version
         run: |
-          python3 -c '
+          uv run --no-project python -c '
           import os, tomllib
           tag = os.environ["GITHUB_REF_NAME"]
           with open("pyproject.toml", "rb") as f:
               version = tomllib.load(f)["project"]["version"]
           expected = f"v{version}"
-          assert tag == expected, f"Tag {tag!r} does not match pyproject.toml version {expected!r}"
+          if tag != expected:
+              raise SystemExit(
+                  f"Tag {tag!r} does not match pyproject.toml version {expected!r}"
+              )
           '
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v7
-        with:
-          python-version: "3.12"
       - name: Build a binary wheel and a source tarball
         run: uv build
       - name: Publish distribution 📦 to PyPI
@@ -46,8 +50,13 @@ jobs:
       - name: Create GitHub Release if missing
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
-          if ! gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release create "$TAG" --repo "${{ github.repository }}" --title "$TAG" --generate-notes
+          if ! gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            args=(--repo "$REPO" --title "$TAG" --generate-notes)
+            if [[ "$TAG" =~ ((a|b|rc|dev)[0-9]|-) ]]; then
+              args+=(--prerelease)
+            fi
+            gh release create "$TAG" "${args[@]}"
           fi

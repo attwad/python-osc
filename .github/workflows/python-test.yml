@@ -3,7 +3,8 @@
 
 name: Test
 
-permissions: read-all
+permissions:
+  contents: read
 
 on:
   push:
@@ -105,8 +106,15 @@ jobs:
       run: uv build
     - name: Verify package installation and types
       run: |
-        wheel=$(realpath dist/*.whl)
+        shopt -s nullglob
+        wheels=(dist/*.whl)
+        if (( ${#wheels[@]} != 1 )); then
+          echo "Expected exactly one wheel in dist/, found ${#wheels[@]}" >&2
+          exit 1
+        fi
+        wheel=$(realpath "${wheels[0]}")
         temp=$(mktemp -d)
+        trap 'rm -rf "$temp"' EXIT
         cat <<'EOF' > "$temp/demo.py"
         import pythonosc
         from pythonosc.dispatcher import Dispatcher
@@ -117,6 +125,8 @@ jobs:
         from pythonosc.udp_client import SimpleUDPClient
 
         _version: str = pythonosc.__version__
+        if _version == "unknown":
+            raise SystemExit("pythonosc.__version__ resolved to 'unknown'")
         msg = build_msg("/midi", MidiPacket(0, 0x90, 60, 127))
         pkt = OscPacket(msg.dgram)
         disp = Dispatcher()
