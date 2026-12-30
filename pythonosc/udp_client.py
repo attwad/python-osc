@@ -2,6 +2,7 @@
 
 import socket
 from collections.abc import Generator, Iterable
+from types import TracebackType
 from typing import Self
 
 from pythonosc.dispatcher import Dispatcher
@@ -68,7 +69,10 @@ class UDPClient:
         return self
 
     def __exit__(
-        self, exc_type: type | None, exc_val: Exception | None, exc_tb: object | None
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
     ) -> None:
         self.close()
 

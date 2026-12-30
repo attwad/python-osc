@@ -266,7 +266,7 @@ class AsyncIOOSCUDPServer:
 
     async def create_serve_endpoint(
         self,
-    ) -> tuple[asyncio.transports.BaseTransport, asyncio.DatagramProtocol]:
+    ) -> tuple[asyncio.DatagramTransport, asyncio.DatagramProtocol]:
         """Creates a datagram endpoint and registers it with event loop as coroutine.
 
         Returns:
