@@ -159,13 +159,15 @@ class TestUDPHandler(unittest.TestCase):
         self.assertEqual(reply.params, [1, 2, 3, 4])
 
     def test_response_with_midi_packet(self):
-        self.dispatcher.map("/SYNC", lambda address: ("/reply", (1, 2, 3, 4)))
+        midi = osc_message_builder.MidiPacket(1, 2, 3, 4)
+        self.dispatcher.map("/SYNC", lambda address: ("/reply", midi))
         mock_sock = unittest.mock.Mock()
         osc_server._UDPHandler(
             (_SIMPLE_MSG_NO_PARAMS, mock_sock), self.client_address, self.server
         )
         reply = osc_message.OscMessage(mock_sock.sendto.call_args.args[0])
-        self.assertEqual(reply.params, [(1, 2, 3, 4)])
+        self.assertEqual(reply.params, [midi])
+        self.assertIsInstance(reply.params[0], osc_message_builder.MidiPacket)
 
     def test_response_osc_message(self):
         reply_msg = osc_message_builder.build_msg("/reply", [42, "ok"])

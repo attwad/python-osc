@@ -6,7 +6,7 @@ helper, then parses the resulting wire bytes with ``OscMessage``.
 """
 
 from pythonosc.osc_message import OscMessage
-from pythonosc.osc_message_builder import OscMessageBuilder, build_msg
+from pythonosc.osc_message_builder import MidiPacket, OscMessageBuilder, build_msg
 
 
 def main() -> None:
@@ -19,7 +19,7 @@ def main() -> None:
     builder.add_arg("piano")  # string ('s')
     builder.add_arg(b"\xde\xad\xbe\xef")  # blob ('b')
     builder.add_arg(0xFF0080FF, arg_type=builder.ARG_TYPE_RGBA)  # RGBA ('r')
-    builder.add_arg((0, 0x90, 60, 100))  # MIDI ('m')
+    builder.add_arg(MidiPacket(0, 0x90, 60, 100))  # MIDI ('m')
     builder.add_arg(True)  # True ('T')
     builder.add_arg(None)  # Nil ('N')
     builder.add_arg([1, "two", [3.0, False]])  # nested OSC array
@@ -36,7 +36,7 @@ def main() -> None:
 
     # 3. Quick construction with build_msg().
     ping = build_msg("/ping")
-    midi = build_msg("/midi", (0, 0x80, 60, 0))
+    midi = build_msg("/midi", MidiPacket(0, 0x80, 60, 0))
     coords = build_msg("/cursor", [10, 20, "active"])
     for msg in (ping, midi, coords):
         print(f"Quick message: {msg.address} -> {msg.params!r}")

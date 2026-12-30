@@ -28,13 +28,13 @@ messages:
 | `c` | `ARG_TYPE_CHAR` | `str` | 32-bit ASCII character (use explicit `ARG_TYPE_CHAR`, parsed as a 1-character `str`) |
 | `b` | `ARG_TYPE_BLOB` | `bytes`, `bytearray`, `memoryview` | Arbitrary binary data (parsed as `bytes`) |
 | `r` | `ARG_TYPE_RGBA` | `int` | 32-bit RGBA color (use explicit `ARG_TYPE_RGBA`) |
-| `m` | `ARG_TYPE_MIDI` | `tuple[int, int, int, int]` | 4-byte MIDI packet `(port_id, status, data1, data2)` |
-| `t` | `ARG_TYPE_TIMETAG` | `ntp.Timestamp`, `datetime`, `tuple[datetime, int]`, `int \| float` | 64-bit OSC NTP timetag (inferred for `ntp.Timestamp`, `datetime`, or `(datetime, int)`; use explicit `ARG_TYPE_TIMETAG` for Unix timestamps / `IMMEDIATELY`; parsed as `(utc_datetime, fraction)`) |
+| `m` | `ARG_TYPE_MIDI` | `MidiPacket` | 4-byte MIDI packet `MidiPacket(port_id, status, data1, data2)` (inferred for `MidiPacket`; explicit `ARG_TYPE_MIDI` also accepts a 4-tuple) |
+| `t` | `ARG_TYPE_TIMETAG` | `ntp.Timestamp`, `Timetag`, `datetime`, `int \| float` | 64-bit OSC NTP timetag (inferred for `ntp.Timestamp`, `Timetag`, or `datetime`; explicit `ARG_TYPE_TIMETAG` also accepts `(datetime, int)` and Unix timestamps / `IMMEDIATELY`; parsed as `Timetag(utc_datetime, fraction)`) |
 | `T` | `ARG_TYPE_TRUE` | `bool` (`True`) | Boolean True (no payload bytes) |
 | `F` | `ARG_TYPE_FALSE` | `bool` (`False`) | Boolean False (no payload bytes) |
 | `N` | `ARG_TYPE_NIL` | `None` | Nil value (no payload bytes) |
 | `I` | `ARG_TYPE_INFINITUM` / `ARG_TYPE_IMPULSE` | `INFINITUM` (`IMPULSE`) | Infinitum / Impulse sentinel (no payload bytes; inferred for `INFINITUM`) |
-| `[` / `]` | `ARG_TYPE_ARRAY_START` / `ARG_TYPE_ARRAY_STOP` | `list` | Nested OSC arrays |
+| `[` / `]` | `ARG_TYPE_ARRAY_START` / `ARG_TYPE_ARRAY_STOP` | `list`, `tuple` | Nested OSC arrays (parsed as `list`) |
 
 Per the OSC 1.0/1.1 specification, message addresses must start with `/`
 ({class}`~pythonosc.osc_message_builder.BuildError` when building,
@@ -49,14 +49,14 @@ control over OSC argument types, such as sending a 64-bit double (`d`) or RGBA
 color (`r`):
 
 ```python
-from pythonosc.osc_message_builder import OscMessageBuilder
+from pythonosc.osc_message_builder import MidiPacket, OscMessageBuilder
 
 builder = OscMessageBuilder(address="/synth/note")
 builder.add_arg(60)  # inferred as int32 ('i')
 builder.add_arg(0.75)  # inferred as float32 ('f')
 builder.add_arg(440.0, arg_type=builder.ARG_TYPE_DOUBLE)  # explicit float64 ('d')
 builder.add_arg(0xFF0080FF, arg_type=builder.ARG_TYPE_RGBA)  # explicit RGBA ('r')
-builder.add_arg((0, 0x90, 60, 100))  # inferred as MIDI ('m')
+builder.add_arg(MidiPacket(0, 0x90, 60, 100))  # inferred as MIDI ('m')
 builder.add_arg([1, "two", True])  # inferred as OSC array ('[isT]')
 
 msg = builder.build()
@@ -66,7 +66,7 @@ For simple cases where type inference is sufficient, use
 {func}`~pythonosc.osc_message_builder.build_msg`:
 
 ```python
-from pythonosc.osc_message_builder import build_msg
+from pythonosc.osc_message_builder import MidiPacket, build_msg
 
 # No arguments
 ping = build_msg("/ping")
@@ -77,8 +77,8 @@ gain = build_msg("/mixer/gain", 0.5)
 # Multiple arguments
 coords = build_msg("/cursor", [10, 20, "active"])
 
-# Single MIDI argument (4-tuple of bytes 0..255)
-midi = build_msg("/midi", (0, 0x90, 60, 127))
+# Single MIDI argument
+midi = build_msg("/midi", MidiPacket(0, 0x90, 60, 127))
 ```
 
 ## Parsing Messages

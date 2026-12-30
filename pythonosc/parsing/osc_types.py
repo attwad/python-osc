@@ -4,12 +4,29 @@ import enum
 import numbers
 import struct
 from datetime import UTC, datetime, timedelta
-from typing import Final
+from typing import Final, NamedTuple
 
 from pythonosc.parsing import ntp
 
-#: Type alias for a 4-byte OSC MIDI packet ``(port_id, status, data1, data2)``.
-MidiPacket = tuple[int, int, int, int]
+
+class MidiPacket(NamedTuple):
+    """A 4-byte OSC MIDI message ``(port_id, status, data1, data2)``."""
+
+    port_id: int
+    status: int
+    data1: int
+    data2: int
+
+
+class Timetag(NamedTuple):
+    """A 64-bit OSC timetag ``(time, fraction)``.
+
+    ``time`` is a UTC :class:`datetime.datetime` truncated to whole seconds and
+    ``fraction`` is the 32-bit NTP fractional second (``0..2**32 - 1``).
+    """
+
+    time: datetime
+    fraction: int
 
 
 class InfinitumType(enum.Enum):
@@ -30,7 +47,7 @@ INFINITUM: Final[InfinitumType] = InfinitumType.INFINITUM
 IMPULSE: Final[InfinitumType] = INFINITUM
 
 #: Accepted input types for :func:`write_timetag`.
-TimetagValue = ntp.Timestamp | tuple[datetime, int] | datetime | int | float
+TimetagValue = ntp.Timestamp | Timetag | tuple[datetime, int] | datetime | int | float
 
 _NTP_EPOCH_DATETIME = datetime.combine(ntp._NTP_EPOCH, datetime.min.time())
 _UINT32_MAX = (1 << 32) - 1
@@ -259,7 +276,8 @@ def write_timetag(val: TimetagValue) -> bytes:
 
     Accepts:
       - :class:`~pythonosc.parsing.ntp.Timestamp` ``(seconds, fraction)``
-      - A ``(datetime, fraction)`` tuple as returned by :func:`get_timetag`
+      - :class:`Timetag` or a ``(datetime, fraction)`` tuple as returned by
+        :func:`get_timetag`
       - A :class:`datetime.datetime` (naive values are treated as UTC;
         timezone-aware values are converted to UTC)
       - A Unix timestamp ``int`` or ``float`` (or :data:`IMMEDIATELY`),
@@ -306,7 +324,7 @@ def write_timetag(val: TimetagValue) -> bytes:
     raise BuildError(f"Wrong argument value passed: {val!r}")
 
 
-def get_timetag(dgram: bytes, start_index: int) -> tuple[tuple[datetime, int], int]:
+def get_timetag(dgram: bytes, start_index: int) -> tuple[Timetag, int]:
     """Get a 64-bit OSC time tag from the datagram.
 
     Args:
@@ -314,8 +332,8 @@ def get_timetag(dgram: bytes, start_index: int) -> tuple[tuple[datetime, int], i
       start_index: An index where the osc time tag starts in the datagram.
 
     Returns:
-      A tuple containing the tuple of time of sending in utc as datetime and the
-      fraction of the current second and the new end index.
+      A tuple containing the :class:`Timetag` ``(utc_datetime, fraction)`` and
+      the new end index.
 
     Raises:
         ParseError: If the datagram could not be parsed.
@@ -332,7 +350,7 @@ def get_timetag(dgram: bytes, start_index: int) -> tuple[tuple[datetime, int], i
 
         utc = _NTP_EPOCH_DATETIME + timedelta(seconds=seconds)
 
-        return (utc, fraction), start_index + _TIMETAG_DGRAM_LEN
+        return Timetag(utc, fraction), start_index + _TIMETAG_DGRAM_LEN
     except (struct.error, TypeError) as e:
         raise ParseError(f"Could not parse datagram {e}") from e
 
@@ -573,10 +591,11 @@ def get_rgba(dgram: bytes, start_index: int) -> tuple[int, int]:
         raise ParseError(f"Could not parse datagram {e}") from e
 
 
-def write_midi(val: MidiPacket) -> bytes:
+def write_midi(val: MidiPacket | tuple[int, int, int, int]) -> bytes:
     """Returns the datagram for the given MIDI message parameter value.
 
-    A valid MIDI message is ``(port_id, status_byte, data1, data2)``.
+    A valid MIDI message is a :class:`MidiPacket` or 4-tuple
+    ``(port_id, status_byte, data1, data2)``.
 
     Raises:
         BuildError: If the MIDI message could not be converted.
@@ -605,7 +624,7 @@ def get_midi(dgram: bytes, start_index: int) -> tuple[MidiPacket, int]:
       start_index: An index where the MIDI message starts in the datagram.
 
     Returns:
-      A tuple containing the MIDI message and the new end index.
+      A tuple containing the :class:`MidiPacket` and the new end index.
 
     Raises:
         ParseError: If the datagram could not be parsed.
@@ -620,6 +639,9 @@ def get_midi(dgram: bytes, start_index: int) -> tuple[MidiPacket, int]:
         data1: int
         data2: int
         port_id, status, data1, data2 = struct.unpack_from(">BBBB", dgram, start_index)
-        return ((port_id, status, data1, data2), start_index + _INT_DGRAM_LEN)
+        return (
+            MidiPacket(port_id, status, data1, data2),
+            start_index + _INT_DGRAM_LEN,
+        )
     except (struct.error, TypeError) as e:
         raise ParseError(f"Could not parse datagram {e}") from e

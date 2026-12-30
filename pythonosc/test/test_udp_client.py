@@ -56,8 +56,8 @@ class TestSimpleUdpClient(unittest.TestCase):
         udp_client.SimpleUDPClient.send_message(self.client, "/address", None)
         self.builder.add_arg.assert_called_once_with(None)
 
-    def test_send_message_with_midi_tuple_adds_single_arg(self):
-        midi_packet = (1, 145, 36, 125)
+    def test_send_message_with_midi_packet_adds_single_arg(self):
+        midi_packet = osc_message_builder.MidiPacket(1, 145, 36, 125)
         udp_client.SimpleUDPClient.send_message(self.client, "/midi", midi_packet)
         self.builder.add_arg.assert_called_once_with(midi_packet)
 
@@ -71,7 +71,12 @@ class TestSimpleUdpClientBuildMsgAlignment(unittest.TestCase):
             ("/a", "", [""]),
             ("/a", [], []),
             ("/a", (), []),
-            ("/midi", (1, 145, 36, 125), [(1, 145, 36, 125)]),
+            (
+                "/midi",
+                osc_message_builder.MidiPacket(1, 145, 36, 125),
+                [osc_message_builder.MidiPacket(1, 145, 36, 125)],
+            ),
+            ("/ints", (1, 145, 36, 125), [1, 145, 36, 125]),
             ("/ints", [1, 145, 36, 125], [1, 145, 36, 125]),
             ("/bools", (True, False, True, False), [True, False, True, False]),
         ]

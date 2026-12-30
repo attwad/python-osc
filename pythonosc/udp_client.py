@@ -124,7 +124,8 @@ class SimpleUDPClient(UDPClient):
             value: One or more arguments to be added to the message. Omit or pass
                 an empty iterable for no arguments; an empty string is sent as a
                 string argument, ``None`` is sent as an OSC Nil argument, and a
-                4-tuple of byte integers (0..255) is sent as an OSC MIDI argument.
+                :class:`~pythonosc.parsing.osc_types.MidiPacket` is sent as an
+                OSC MIDI argument.
         """
         msg = build_msg(address, value)
         self.send(msg)

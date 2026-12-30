@@ -3,7 +3,7 @@
 import numbers
 from collections.abc import Iterable
 from datetime import datetime
-from typing import Any, TypeGuard
+from typing import Any
 
 from pythonosc import osc_message
 from pythonosc.parsing import ntp, osc_types
@@ -12,6 +12,9 @@ from pythonosc.parsing import ntp, osc_types
 INFINITUM = osc_types.INFINITUM
 #: Alias for :data:`INFINITUM` (OSC 1.1 refers to the ``I`` tag as Impulse).
 IMPULSE = osc_types.IMPULSE
+# Re-export OSC value types for convenience (documented in osc_types).
+MidiPacket = osc_types.MidiPacket
+Timetag = osc_types.Timetag
 
 # Represents a single OSC argument value.
 # Can be a primitive type, a timetag, Infinitum, a MIDI packet, or a list/tuple for nested OSC arrays.
@@ -26,6 +29,7 @@ ArgValue = (
     | numbers.Real
     | datetime
     | ntp.Timestamp
+    | osc_types.Timetag
     | osc_types.MidiPacket
     | osc_types.InfinitumType
     | list[Any]
@@ -179,13 +183,11 @@ class OscMessageBuilder:
             arg_type = self.ARG_TYPE_FLOAT
         elif arg_value is INFINITUM:
             arg_type = self.ARG_TYPE_INFINITUM
-        elif isinstance(arg_value, (ntp.Timestamp, datetime)) or _is_timetag_tuple(
-            arg_value
-        ):
+        elif isinstance(arg_value, (ntp.Timestamp, osc_types.Timetag, datetime)):
             arg_type = self.ARG_TYPE_TIMETAG
-        elif isinstance(arg_value, tuple) and len(arg_value) == 4:
+        elif isinstance(arg_value, osc_types.MidiPacket):
             arg_type = self.ARG_TYPE_MIDI
-        elif isinstance(arg_value, list):
+        elif isinstance(arg_value, (list, tuple)):
             arg_type = [self._get_arg_type(v) for v in arg_value]
         elif arg_value is None:
             arg_type = self.ARG_TYPE_NIL
@@ -270,17 +272,33 @@ class OscMessageBuilder:
                         )
                     parts.append(osc_types.write_rgba(int(value)))
                 elif arg_type == self.ARG_TYPE_MIDI:
-                    if not _is_midi_packet(value):
+                    if (
+                        not isinstance(value, tuple)
+                        or len(value) != 4
+                        or not all(
+                            not isinstance(part, bool)
+                            and isinstance(part, numbers.Integral)
+                            for part in value
+                        )
+                    ):
                         raise osc_types.BuildError(
-                            "Expected 4-tuple of byte integers (0..255) for OSC MIDI argument"
+                            "Expected MidiPacket or 4-tuple of byte integers (0..255) for OSC MIDI argument"
                         )
                     port_id, status, data1, data2 = (int(part) for part in value)
                     parts.append(osc_types.write_midi((port_id, status, data1, data2)))
                 elif arg_type == self.ARG_TYPE_TIMETAG:
                     if isinstance(
-                        value, (ntp.Timestamp, datetime, int, float)
-                    ) or _is_timetag_tuple(value):
+                        value, (ntp.Timestamp, osc_types.Timetag, datetime, int, float)
+                    ):
                         parts.append(osc_types.write_timetag(value))
+                    elif (
+                        isinstance(value, tuple)
+                        and len(value) == 2
+                        and isinstance(value[0], datetime)
+                        and not isinstance(value[1], bool)
+                        and isinstance(value[1], int)
+                    ):
+                        parts.append(osc_types.write_timetag((value[0], value[1])))
                     else:
                         raise osc_types.BuildError(
                             f"Expected timetag value for OSC timetag argument, got {type(value).__name__}"
@@ -302,32 +320,6 @@ class OscMessageBuilder:
             raise BuildError(f"Could not build the message: {be}") from be
 
 
-def _is_midi_packet(value: Any) -> TypeGuard[osc_types.MidiPacket]:
-    """Return True if value is a 4-tuple of byte integers representing a MIDI packet."""
-    return (
-        isinstance(value, tuple)
-        and len(value) == 4
-        and all(
-            not isinstance(part, bool)
-            and isinstance(part, numbers.Integral)
-            and 0 <= int(part) <= 255
-            for part in value
-        )
-    )
-
-
-def _is_timetag_tuple(value: Any) -> TypeGuard[tuple[datetime, int]]:
-    """Return True if value is a ``(datetime, fraction)`` OSC timetag tuple."""
-    return (
-        isinstance(value, tuple)
-        and len(value) == 2
-        and isinstance(value[0], datetime)
-        and isinstance(value[1], int)
-        and not isinstance(value[1], bool)
-        and 0 <= value[1] <= 0xFFFFFFFF
-    )
-
-
 def build_msg(
     address: str, value: ArgValue | Iterable[ArgValue] = ()
 ) -> osc_message.OscMessage:
@@ -335,19 +327,25 @@ def build_msg(
 
     Omit the value or pass an empty iterable for a message with no arguments.
     An explicitly supplied empty string is retained as a string argument.
-    A 4-tuple of byte integers ``(port_id, status, data1, data2)`` (each in
-    ``0..255``) is treated as a single OSC MIDI (``m``) argument; pass a list
-    (e.g. ``[1, 2, 3, 4]``) to send four separate integer arguments instead.
-    An :class:`~pythonosc.parsing.ntp.Timestamp` or ``(datetime, fraction)``
-    tuple is treated as a single OSC timetag (``t``) argument.
+    A :class:`~pythonosc.parsing.osc_types.MidiPacket` is treated as a single
+    OSC MIDI (``m``) argument, and an :class:`~pythonosc.parsing.ntp.Timestamp`,
+    :class:`~pythonosc.parsing.osc_types.Timetag`, or :class:`datetime.datetime`
+    is treated as a single OSC timetag (``t``) argument. Plain lists and tuples
+    are unpacked into separate top-level arguments.
     """
     builder = OscMessageBuilder(address=address)
     values: Iterable[Any]
-    if (
-        not isinstance(value, Iterable)
-        or isinstance(value, (str, bytes, bytearray, memoryview, ntp.Timestamp))
-        or _is_midi_packet(value)
-        or _is_timetag_tuple(value)
+    if not isinstance(value, Iterable) or isinstance(
+        value,
+        (
+            str,
+            bytes,
+            bytearray,
+            memoryview,
+            ntp.Timestamp,
+            osc_types.Timetag,
+            osc_types.MidiPacket,
+        ),
     ):
         values = [value]
     else:

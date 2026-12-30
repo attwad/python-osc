@@ -9,6 +9,9 @@ from pythonosc.parsing import osc_types
 INFINITUM = osc_types.INFINITUM
 #: Alias for :data:`INFINITUM` (OSC 1.1 refers to the ``I`` tag as Impulse).
 IMPULSE = osc_types.IMPULSE
+# Re-export OSC value types for convenience (documented in osc_types).
+MidiPacket = osc_types.MidiPacket
+Timetag = osc_types.Timetag
 #: Maximum allowed nesting depth for OSC arrays.
 MAX_ARRAY_DEPTH = 64
 

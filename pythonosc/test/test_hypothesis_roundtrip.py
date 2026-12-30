@@ -17,7 +17,7 @@ from pythonosc import (
     osc_message_builder,
     osc_packet,
 )
-from pythonosc.parsing import framing, ntp, slip
+from pythonosc.parsing import framing, ntp, osc_types, slip
 
 HYPOTHESIS_SETTINGS = settings(max_examples=100, deadline=None)
 
@@ -34,10 +34,11 @@ _INT64 = st.one_of(
 )
 _FLOAT32 = st.floats(width=32, allow_nan=True, allow_infinity=True)
 _BYTE = st.integers(min_value=0, max_value=255)
-_MIDI = st.tuples(_BYTE, _BYTE, _BYTE, _BYTE)
+_MIDI = st.builds(osc_types.MidiPacket, _BYTE, _BYTE, _BYTE, _BYTE)
 _UINT32 = st.integers(min_value=0, max_value=(1 << 32) - 1)
 _NTP_EPOCH = datetime(1900, 1, 1, 0, 0, 0)
-_TIMETAG_TUPLE = st.tuples(
+_TIMETAG = st.builds(
+    osc_types.Timetag,
     _UINT32.map(lambda s: _NTP_EPOCH + timedelta(seconds=s)),
     _UINT32,
 )
@@ -53,7 +54,7 @@ _LEAF_ARG: st.SearchStrategy[Any] = st.one_of(
     st.none(),
     st.just(osc_message_builder.INFINITUM),
     _MIDI,
-    _TIMETAG_TUPLE,
+    _TIMETAG,
 )
 _OSC_ARG: st.SearchStrategy[Any] = st.recursive(
     _LEAF_ARG,
@@ -183,7 +184,7 @@ def test_message_explicit_osc_types_roundtrip(
     msg = builder.build()
     parsed = osc_message.OscMessage(msg.dgram)
     assert parsed.address == address
-    expected_tt = (_NTP_EPOCH + timedelta(seconds=tt_sec), tt_frac)
+    expected_tt = osc_types.Timetag(_NTP_EPOCH + timedelta(seconds=tt_sec), tt_frac)
     _assert_osc_equal(
         parsed.params,
         [ch, symbol, expected_tt, dbl, rgba, osc_message.INFINITUM],
