@@ -567,6 +567,48 @@ class TestOscMessageBuilder(unittest.TestCase):
         with self.assertRaises(ValueError):
             osc_message_builder.build_msg("/complex", 1 + 2j)  # type: ignore[arg-type]
 
+    @staticmethod
+    def _nested_list(depth: int, leaf: Any) -> Any:
+        val: Any = leaf
+        for _ in range(depth):
+            val = [val]
+        return val
+
+    def test_array_nesting_depth_bounds(self):
+        # Nesting at MAX_ARRAY_DEPTH succeeds for both inferred and explicit types.
+        val_max = self._nested_list(osc_message.MAX_ARRAY_DEPTH, 1)
+        type_max = self._nested_list(osc_message.MAX_ARRAY_DEPTH, "i")
+        for arg_type in (None, type_max):
+            with self.subTest(arg_type=arg_type is not None):
+                builder = osc_message_builder.OscMessageBuilder("/deep")
+                builder.add_arg(val_max, arg_type)
+                msg = builder.build()
+                self.assertEqual([val_max], msg.params)
+
+        # Exceeding MAX_ARRAY_DEPTH (including very deep nesting that would
+        # otherwise hit RecursionError) raises ValueError without mutating args.
+        for depth in (osc_message.MAX_ARRAY_DEPTH + 1, 1200):
+            val_too_deep = self._nested_list(depth, 1)
+            type_too_deep = self._nested_list(depth, "i")
+            for explicit in (False, True):
+                with self.subTest(depth=depth, explicit=explicit):
+                    builder = osc_message_builder.OscMessageBuilder("/deep")
+                    with self.assertRaisesRegex(
+                        ValueError, "Array nesting depth exceeds maximum"
+                    ):
+                        builder.add_arg(
+                            val_too_deep, type_too_deep if explicit else None
+                        )
+                    self.assertEqual([], builder.args)
+
+    def test_build_wraps_osc_message_parse_error_as_build_error(self):
+        builder = osc_message_builder.OscMessageBuilder("/bad")
+        # Simulate malformed array brackets reaching OscMessage parsing.
+        builder._args.append((builder.ARG_TYPE_ARRAY_START, None))
+        with self.assertRaises(osc_message_builder.BuildError) as ctx:
+            builder.build()
+        self.assertIsInstance(ctx.exception.__cause__, osc_message.ParseError)
+
 
 if __name__ == "__main__":
     unittest.main()
