@@ -1,7 +1,8 @@
-"""Small example OSC server anbd client combined
-This program listens to serveral addresses and print if there is an input.
-It also transmits on a different port at the same time random values to different addresses.
-This can be used to demonstrate concurrent send and recieve over OSC
+"""Small example OSC server and client combined.
+
+This program listens to several addresses and prints incoming values while
+transmitting random values on a different port to demonstrate concurrent send
+and receive over OSC.
 """
 
 import argparse
@@ -61,8 +62,7 @@ def start_server(ip, port):
 def start_client(ip, port):
     print("Starting Client")
     client = udp_client.SimpleUDPClient(ip, port)
-    # print("Sending on {}".format(client.))
-    thread = threading.Thread(target=random_values(client))
+    thread = threading.Thread(target=random_values, args=(client,), daemon=True)
     thread.start()
 
 

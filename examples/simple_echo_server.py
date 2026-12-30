@@ -10,9 +10,9 @@ from pythonosc import osc_server
 from pythonosc.dispatcher import Dispatcher
 
 
-def echo_handler(client_addr, unused_addr, args):
-    print(unused_addr, args)
-    return (unused_addr, args)
+def echo_handler(client_addr, address, *args):
+    print(client_addr, address, args)
+    return (address, *args)
 
 
 if __name__ == "__main__":

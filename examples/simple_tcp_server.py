@@ -38,7 +38,7 @@ if __name__ == "__main__":
 
     dispatcher = Dispatcher()
     dispatcher.map("/filter", print)
-    dispatcher.map("/crc", lambda _, v: f"{crc32(v):08X}")
+    dispatcher.map("/crc", lambda _, v: ("/crc", f"{crc32(v):08X}"))
     dispatcher.map("/volume", print_volume_handler, "Volume")
     dispatcher.map("/logvolume", print_compute_handler, "Log volume", math.log)
 
