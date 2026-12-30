@@ -12,6 +12,7 @@ from pythonosc.dispatcher import Dispatcher
 from pythonosc.osc_bundle import OscBundle
 from pythonosc.osc_message import OscMessage
 from pythonosc.osc_message_builder import ArgValue, build_msg
+from pythonosc.osc_packet import OscPacket
 from pythonosc.osc_tcp_server import MODE_1_1, get_framing
 from pythonosc.parsing import slip
 from pythonosc.parsing.framing import FramingParser
@@ -169,7 +170,11 @@ class SimpleTCPClient(TCPClient):
         r = self.receive(timeout)
         while r:
             for m in r:
-                yield OscMessage(m)
+                if OscBundle.dgram_is_bundle(m):
+                    for timed in OscPacket(m).messages:
+                        yield timed.message
+                else:
+                    yield OscMessage(m)
             r = self.receive(timeout)
 
 
@@ -332,7 +337,11 @@ class AsyncSimpleTCPClient(AsyncTCPClient):
         r = await self.receive(timeout)
         while r:
             for m in r:
-                yield OscMessage(m)
+                if OscBundle.dgram_is_bundle(m):
+                    for timed in OscPacket(m).messages:
+                        yield timed.message
+                else:
+                    yield OscMessage(m)
             r = await self.receive(timeout)
 
 

@@ -8,6 +8,7 @@ from pythonosc.dispatcher import Dispatcher
 from pythonosc.osc_bundle import OscBundle
 from pythonosc.osc_message import OscMessage
 from pythonosc.osc_message_builder import ArgValue, build_msg
+from pythonosc.osc_packet import OscPacket
 
 
 class UDPClient:
@@ -141,7 +142,11 @@ class SimpleUDPClient(UDPClient):
         """
         msg = self.receive(timeout)
         while msg:
-            yield OscMessage(msg)
+            if OscBundle.dgram_is_bundle(msg):
+                for timed in OscPacket(msg).messages:
+                    yield timed.message
+            else:
+                yield OscMessage(msg)
             msg = self.receive(timeout)
 
 

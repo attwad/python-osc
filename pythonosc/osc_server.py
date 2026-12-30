@@ -16,6 +16,18 @@ _RequestType = _socket | tuple[bytes, _socket]
 _AddressType = tuple[str, int] | str
 
 
+def _normalize_client_address(addr: object) -> tuple[str, int]:
+    """Normalize a socket peer address (IPv4 2-tuple or IPv6 4-tuple) to ``(host, port)``."""
+    if (
+        isinstance(addr, tuple)
+        and len(addr) >= 2
+        and isinstance(addr[0], str)
+        and isinstance(addr[1], int)
+    ):
+        return (addr[0], addr[1])
+    return ("", 0)
+
+
 def _build_reply_dgram(reply: Any) -> bytes:
     """Serialize a handler reply into an OSC datagram.
 
@@ -59,7 +71,7 @@ class _UDPHandler(socketserver.BaseRequestHandler):
         """
         server = cast(OSCUDPServer, self.server)
         resp = server.dispatcher.call_handlers_for_packet(
-            self.request[0], self.client_address
+            self.request[0], _normalize_client_address(self.client_address)
         )
         for r in resp:
             self.socket.sendto(_build_reply_dgram(r), self.client_address)
@@ -217,10 +229,10 @@ class AsyncIOOSCUDPServer:
             self.transport = cast(asyncio.DatagramTransport, transport)
 
         async def _handle_datagram(
-            self, data: bytes, client_address: tuple[str, int]
+            self, data: bytes, client_address: tuple[Any, ...]
         ) -> None:
             resp = await self.dispatcher.async_call_handlers_for_packet(
-                data, client_address
+                data, _normalize_client_address(client_address)
             )
             if self.transport is None or self.transport.is_closing() is True:
                 return
@@ -228,7 +240,7 @@ class AsyncIOOSCUDPServer:
                 self.transport.sendto(_build_reply_dgram(r), client_address)
 
         def datagram_received(
-            self, data: bytes, client_address: tuple[str, int]
+            self, data: bytes, client_address: tuple[Any, ...]
         ) -> None:
             if self._closing:
                 return
