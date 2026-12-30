@@ -248,7 +248,7 @@ class TestTcpClient(unittest.TestCase):
         valid_frame = slip.encode(msg.dgram)
         mock_socket = mock_socket_ctor.return_value
         mock_socket.recv.side_effect = [
-            b"\xc0" + b"a" * 16,
+            b"\xc0" + b"a" * 17,
             valid_frame,
         ]
 
@@ -709,7 +709,7 @@ class TestAsyncTcpClient(unittest.IsolatedAsyncioTestCase):
         valid_frame = slip.encode(msg.dgram)
         mock_reader = mock.Mock()
         mock_reader.read = mock.AsyncMock(
-            side_effect=[b"\xc0" + b"a" * 16, valid_frame]
+            side_effect=[b"\xc0" + b"a" * 17, valid_frame]
         )
         mock_writer = mock.Mock()
         mock_writer.drain = mock.AsyncMock()
