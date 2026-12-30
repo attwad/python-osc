@@ -254,7 +254,7 @@ class TestTcpClient(unittest.TestCase):
         valid_frame = slip.encode(msg.dgram)
         mock_socket = mock_socket_ctor.return_value
         mock_socket.recv.side_effect = [
-            b"\xc0" + b"a" * 16,
+            b"\xc0" + b"a" * 17,
             valid_frame,
         ]
 
@@ -281,7 +281,11 @@ class TestTcpClient(unittest.TestCase):
     def test_tcp_dispatch_client_send_and_handle_messages(self, mock_socket_ctor):
         msg = osc_message_builder.build_msg("/reply", 42)
         mock_socket = mock_socket_ctor.return_value
-        mock_socket.recv.side_effect = [slip.encode(msg.dgram), TimeoutError()]
+        mock_socket.recv.side_effect = [
+            slip.encode(msg.dgram),
+            TimeoutError(),
+            TimeoutError(),
+        ]
 
         received: list[tuple[str, int]] = []
         dispatcher = Dispatcher()
@@ -291,7 +295,11 @@ class TestTcpClient(unittest.TestCase):
             "127.0.0.1", 31337, dispatcher=dispatcher
         ) as client:
             client.send_message("/ping", 1)
-            client.handle_messages(timeout_sec=0.1)
+            client.handle_messages(timeout=0.1)
+            with self.assertWarns(DeprecationWarning):
+                client.handle_messages(timeout_sec=0.1)
+            with self.assertRaises(TypeError):
+                client.handle_messages(timeout=0.1, timeout_sec=0.1)
 
         mock_socket.sendall.assert_called_once()
         self.assertEqual(received, [("/reply", 42)])
@@ -715,7 +723,7 @@ class TestAsyncTcpClient(unittest.IsolatedAsyncioTestCase):
         valid_frame = slip.encode(msg.dgram)
         mock_reader = mock.Mock()
         mock_reader.read = mock.AsyncMock(
-            side_effect=[b"\xc0" + b"a" * 16, valid_frame]
+            side_effect=[b"\xc0" + b"a" * 17, valid_frame]
         )
         mock_writer = mock.Mock()
         mock_writer.drain = mock.AsyncMock()
@@ -871,6 +879,46 @@ class TestAsyncTcpClient(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(osc_message.ParseError) as ctx:
                 [m async for m in client.get_messages()]
             self.assertIsInstance(ctx.exception.__cause__, osc_packet.ParseError)
+
+    @mock.patch("asyncio.open_connection")
+    async def test_send_enforces_timeout(self, mock_open_conn):
+        mock_reader = mock.Mock()
+        mock_writer = mock.Mock()
+
+        async def stalled_drain() -> None:
+            await asyncio.sleep(10.0)
+
+        mock_writer.drain = stalled_drain
+        mock_writer.wait_closed = mock.AsyncMock()
+        mock_open_conn.return_value = (mock_reader, mock_writer)
+
+        async with tcp_client.AsyncTCPClient(
+            "127.0.0.1", 31337, timeout=0.05
+        ) as client:
+            with self.assertRaises(TimeoutError):
+                await client.send(osc_message_builder.build_msg("/ping"))
+            mock_writer.transport.abort.assert_called_once()
+            self.assertIsNone(client.writer)
+            self.assertIsNone(client.reader)
+
+    @mock.patch("asyncio.open_connection")
+    async def test_open_closes_previous_connection_on_reentry(self, mock_open_conn):
+        reader1, writer1 = mock.Mock(), mock.Mock()
+        writer1.can_write_eof.return_value = False
+        writer1.wait_closed = mock.AsyncMock()
+        reader2, writer2 = mock.Mock(), mock.Mock()
+        writer2.can_write_eof.return_value = False
+        writer2.wait_closed = mock.AsyncMock()
+        mock_open_conn.side_effect = [(reader1, writer1), (reader2, writer2)]
+
+        client = tcp_client.AsyncTCPClient("127.0.0.1", 31337)
+        await client.open()
+        await client.open()
+        writer1.close.assert_called_once()
+        writer1.wait_closed.assert_awaited_once()
+        self.assertIs(client.writer, writer2)
+        await client.close()
+        writer2.close.assert_called_once()
 
 
 if __name__ == "__main__":

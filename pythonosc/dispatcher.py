@@ -2,10 +2,8 @@
 
 import asyncio
 import collections
-import functools
 import inspect
 import logging
-import re
 import threading
 import time
 from collections.abc import Callable, Generator
@@ -15,6 +13,18 @@ from typing import Any, overload
 from pythonosc import osc_packet
 from pythonosc.osc_message import OscMessage
 from pythonosc.parsing import ntp
+from pythonosc.parsing.address_pattern import (
+    PATTERN_META_RE as _PATTERN_META_RE,
+)
+from pythonosc.parsing.address_pattern import (
+    CompiledAddressPattern,
+)
+from pythonosc.parsing.address_pattern import (
+    compile_address_pattern as _compile_address_pattern,
+)
+from pythonosc.parsing.address_pattern import (
+    compile_wildcard_address as _compile_wildcard_address,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,111 +47,11 @@ class MessageContext:
     timestamp: float | None = None
 
 
-_PATTERN_META_RE = re.compile(r"[*?\[{]|//")
-
-
 @dataclass(frozen=True, slots=True)
 class _MappingsSnapshot:
     all_mappings: tuple[tuple[str, tuple["Handler", ...]], ...]
     exact_map: dict[str, tuple[int, tuple["Handler", ...]]]
     wildcard_mappings: tuple[tuple[int, str, tuple["Handler", ...]], ...]
-
-
-@functools.lru_cache(maxsize=1024)
-def _compile_address_pattern(address_pattern: str) -> re.Pattern[str] | None:
-    """Convert an OSC Address Pattern to a compiled Python regular expression.
-
-    Supports OSC 1.0 pattern syntax (``*``, ``?``, ``[...]``, ``{...}``) and
-    the OSC 1.1 ``//`` operator (Freed & Schmeder, NIME 2009), which matches
-    zero or more OSC containers separated by ``/``.
-
-    Spec: https://opensoundcontrol.stanford.edu/spec-1_0.html#osc-address-patterns
-    """
-    pattern = "^"
-    i = 0
-    while i < len(address_pattern):
-        c = address_pattern[i]
-        if c == "/" and i + 1 < len(address_pattern) and address_pattern[i + 1] == "/":
-            while i + 1 < len(address_pattern) and address_pattern[i + 1] == "/":
-                i += 1
-            pattern += "(?:/[^/]+)*/"
-        elif c == "*":
-            pattern += "[^/]*"
-        elif c == "?":
-            pattern += "[^/]"
-        elif c == "[":
-            # Like * and ?, a set must not match the separator between two parts.
-            pattern += "(?!/)["
-            i += 1
-            if i < len(address_pattern) and address_pattern[i] == "!":
-                pattern += "^"
-                i += 1
-            set_start = i
-            can_start_range = False
-            expecting_range_end = False
-            while i < len(address_pattern) and address_pattern[i] != "]":
-                char = address_pattern[i]
-                if char == "/":
-                    return None
-                if expecting_range_end:
-                    if char in r"\^$.|()+*?[-&~":
-                        pattern += "\\"
-                    pattern += char
-                    expecting_range_end = False
-                    can_start_range = False
-                elif (
-                    char == "-"
-                    and can_start_range
-                    and i + 1 < len(address_pattern)
-                    and address_pattern[i + 1] != "]"
-                ):
-                    pattern += "-"
-                    expecting_range_end = True
-                    can_start_range = False
-                else:
-                    if char in r"\^$.|()+*?[-&~":
-                        pattern += "\\"
-                    pattern += char
-                    can_start_range = True
-                i += 1
-            if i >= len(address_pattern) or i == set_start:
-                return None
-            pattern += "]"
-        elif c == "{":
-            pattern += "("
-            i += 1
-            while i < len(address_pattern) and address_pattern[i] != "}":
-                char = address_pattern[i]
-                if char == "/":
-                    return None
-                if char == ",":
-                    pattern += "|"
-                elif char in r"\^$.|()[]+*?{":
-                    pattern += "\\" + char
-                else:
-                    pattern += char
-                i += 1
-            if i >= len(address_pattern):
-                return None
-            pattern += ")"
-        elif c in r"\^$.|()[]+?":
-            pattern += "\\" + c
-        else:
-            pattern += c
-        i += 1
-    pattern += r"\Z"
-
-    try:
-        return re.compile(pattern)
-    except re.error:
-        # If the pattern is invalid, it won't match anything.
-        return None
-
-
-@functools.lru_cache(maxsize=1024)
-def _compile_wildcard_address(address: str) -> re.Pattern[str]:
-    """Compile a server-side mapped address containing ``*`` wildcards."""
-    return re.compile(re.escape(address).replace(r"\*", ".*?") + r"\Z")
 
 
 class Handler:
@@ -301,19 +211,23 @@ class Dispatcher:
 
         .. code-block:: python
 
-            def some_cb(address: str, *osc_args: ArgValue) -> Union[None, str, Tuple[str, ArgValue]]: ...
-            def some_cb(address: str, fixed_args: List[Any], *osc_args: ArgValue) -> Union[None, str, Tuple[str, ArgValue]]: ...
-            def some_cb(client_address: Tuple[str, int], address: str, *osc_args: ArgValue) -> Union[None, str, Tuple[str, ArgValue]]: ...
-            def some_cb(client_address: Tuple[str, int], address: str, fixed_args: List[Any], *osc_args: ArgValue) -> Union[None, str, Tuple[str, ArgValue]]: ...
-            def some_cb(context: MessageContext, address: str, *osc_args: ArgValue) -> Union[None, str, Tuple[str, ArgValue]]: ...
-            def some_cb(context: MessageContext, address: str, fixed_args: List[Any], *osc_args: ArgValue) -> Union[None, str, Tuple[str, ArgValue]]: ...
+            Reply = None | str | tuple[str, *tuple[ArgValue, ...]] | OscMessage | OscBundle
+
+            def some_cb(address: str, *osc_args: ArgValue) -> Reply: ...
+            def some_cb(address: str, fixed_args: list[Any], *osc_args: ArgValue) -> Reply: ...
+            def some_cb(client_address: tuple[str, int], address: str, *osc_args: ArgValue) -> Reply: ...
+            def some_cb(client_address: tuple[str, int], address: str, fixed_args: list[Any], *osc_args: ArgValue) -> Reply: ...
+            def some_cb(context: MessageContext, address: str, *osc_args: ArgValue) -> Reply: ...
+            def some_cb(context: MessageContext, address: str, fixed_args: list[Any], *osc_args: ArgValue) -> Reply: ...
 
         Each variadic OSC argument is a single ArgValue, not a list of all arguments.
         Any fixed arguments passed to map() are collected into the separate fixed_args list.
 
-        The callback function can return None, or a string representing an OSC address to be returned to the client,
-        or a tuple that includes the address and ArgValue which will be converted to an OSC message and returned to
-        the client.
+        The callback function can return ``None``, an OSC address ``str`` (sent
+        as an argumentless reply), a ``(address, *args)`` ``tuple`` (built into
+        an :class:`~pythonosc.osc_message.OscMessage`), or a pre-built
+        :class:`~pythonosc.osc_message.OscMessage` or
+        :class:`~pythonosc.osc_bundle.OscBundle`.
 
         Args:
             address: Address to be mapped
@@ -435,7 +349,7 @@ class Dispatcher:
             Generator yielding Handlers matching address_pattern
         """
         is_exact = _PATTERN_META_RE.search(address_pattern) is None
-        patterncompiled: re.Pattern[str] | None = None
+        patterncompiled: CompiledAddressPattern | None = None
         if not is_exact:
             patterncompiled = _compile_address_pattern(address_pattern)
             if patterncompiled is None:

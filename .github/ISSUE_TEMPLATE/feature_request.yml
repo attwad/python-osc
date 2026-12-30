@@ -1,0 +1,23 @@
+name: Feature request
+description: Suggest an improvement or new OSC feature
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What are you trying to accomplish with python-osc?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the API or behavior you have in mind.
+    validations:
+      required: true
+  - type: textarea
+    id: spec
+    attributes:
+      label: OSC specification reference (optional)
+      description: Link to any relevant OSC 1.0/1.1 spec section or ecosystem convention.
