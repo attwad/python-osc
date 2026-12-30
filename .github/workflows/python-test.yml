@@ -5,7 +5,10 @@ name: Test
 
 permissions: read-all
 
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -38,6 +41,23 @@ jobs:
 
   windows:
     runs-on: windows-latest
+    steps:
+    - uses: actions/checkout@v6
+    - name: Set up uv
+      uses: astral-sh/setup-uv@v7
+      with:
+        python-version: '3.13'
+    - name: Install dependencies
+      run: uv sync --group dev
+    - name: Lint with ruff
+      run: uv run ruff check .
+    - name: Check with mypy
+      run: uv run mypy pythonosc examples
+    - name: Test with pytest
+      run: uv run pytest --cov=pythonosc --cov-report=term-missing
+
+  macos:
+    runs-on: macos-latest
     steps:
     - uses: actions/checkout@v6
     - name: Set up uv
@@ -86,6 +106,22 @@ jobs:
     - name: Verify package installation and types
       run: |
         temp=$(mktemp -d)
-        uv run --with mypy --with ./dist/*.whl --no-project -- python -c "import pythonosc"
-        echo 'import pythonosc' > $temp/demo.py
-        uv run --with mypy --with ./dist/*.whl --no-project -- mypy $temp/demo.py
+        cat <<'EOF' > "$temp/demo.py"
+        import pythonosc
+        from pythonosc.dispatcher import Dispatcher
+        from pythonosc.osc_message_builder import MidiPacket, OscMessageBuilder, Timetag, build_msg
+        from pythonosc.osc_packet import OscPacket
+        from pythonosc.osc_tcp_server import AsyncOSCTCPServer
+        from pythonosc.tcp_client import SimpleTCPClient
+        from pythonosc.udp_client import SimpleUDPClient
+
+        _version: str = pythonosc.__version__
+        msg = build_msg("/midi", MidiPacket(0, 0x90, 60, 127))
+        pkt = OscPacket(msg.dgram)
+        disp = Dispatcher()
+        builder = OscMessageBuilder("/test")
+        builder.add_arg(42)
+        _ = (pkt, disp, builder, Timetag, SimpleUDPClient, SimpleTCPClient, AsyncOSCTCPServer)
+        EOF
+        uv run --with ./dist/*.whl --no-project -- python "$temp/demo.py"
+        uv run --with mypy --with ./dist/*.whl --no-project -- mypy --strict "$temp/demo.py"

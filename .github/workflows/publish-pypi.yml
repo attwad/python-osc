@@ -5,6 +5,9 @@ on:
     tags:
       - 'v*'
 
+permissions:
+  contents: read
+
 jobs:
   build-n-publish:
     name: Build and publish to PyPI
@@ -14,6 +17,16 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@v6
+      - name: Verify tag matches pyproject.toml version
+        run: |
+          python3 -c '
+          import os, tomllib
+          tag = os.environ["GITHUB_REF_NAME"]
+          with open("pyproject.toml", "rb") as f:
+              version = tomllib.load(f)["project"]["version"]
+          expected = f"v{version}"
+          assert tag == expected, f"Tag {tag!r} does not match pyproject.toml version {expected!r}"
+          '
       - name: Set up uv
         uses: astral-sh/setup-uv@v7
         with:
@@ -22,3 +35,19 @@ jobs:
         run: uv build
       - name: Publish distribution 📦 to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
+
+  github-release:
+    name: Create GitHub Release
+    needs: build-n-publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Create GitHub Release if missing
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if ! gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "${{ github.repository }}" --title "$TAG" --generate-notes
+          fi
