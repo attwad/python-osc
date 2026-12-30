@@ -24,6 +24,6 @@ if __name__ == "__main__":
     dispatcher = Dispatcher()
     dispatcher.set_default_handler(echo_handler, True)
 
-    server = osc_server.ThreadingOSCUDPServer((args.ip, args.port), dispatcher)
-    print(f"Serving on {server.server_address}")
-    server.serve_forever()
+    with osc_server.ThreadingOSCUDPServer((args.ip, args.port), dispatcher) as server:
+        print(f"Serving on {server.server_address}")
+        server.serve_forever()

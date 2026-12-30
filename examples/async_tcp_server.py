@@ -39,12 +39,23 @@ async def init_main():
         args.ip, args.port, dispatcher, mode=args.mode
     ) as server:
         server_task = asyncio.create_task(server.start())
+        loop_task = asyncio.create_task(loop())
         try:
-            await loop()
+            done, _ = await asyncio.wait(
+                {server_task, loop_task}, return_when=asyncio.FIRST_COMPLETED
+            )
         finally:
-            server_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await server_task
+            if not loop_task.done():
+                loop_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await loop_task
+            await server.stop()
+            if not server_task.done():
+                server_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await server_task
+        for task in done:
+            task.result()
 
 
 if __name__ == "__main__":
