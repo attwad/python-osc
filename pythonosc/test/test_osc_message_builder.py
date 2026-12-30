@@ -267,6 +267,15 @@ class TestOscMessageBuilder(unittest.TestCase):
                 msg = builder.build()
                 self.assertEqual([[]], msg.params)
 
+    def test_add_arg_tuple_array_inference(self):
+        # ArgValue documents tuple as a nested OSC array, like list; only
+        # MIDI 4-tuples and timetag tuples are special-cased before this.
+        builder = osc_message_builder.OscMessageBuilder("/test")
+        builder.add_arg((1, "x", (2.5, True)))
+        self.assertEqual([[1, "x", [2.5, True]]], builder.build().params)
+        msg = osc_message_builder.build_msg("/test", [(1, 2)])
+        self.assertEqual([[1, 2]], msg.params)
+
     def test_add_arg_empty_blob_roundtrip(self):
         builder = osc_message_builder.OscMessageBuilder("/blob")
         builder.add_arg(b"")

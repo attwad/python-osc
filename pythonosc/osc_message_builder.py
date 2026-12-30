@@ -185,7 +185,7 @@ class OscMessageBuilder:
             arg_type = self.ARG_TYPE_TIMETAG
         elif isinstance(arg_value, tuple) and len(arg_value) == 4:
             arg_type = self.ARG_TYPE_MIDI
-        elif isinstance(arg_value, list):
+        elif isinstance(arg_value, (list, tuple)):
             arg_type = [self._get_arg_type(v) for v in arg_value]
         elif arg_value is None:
             arg_type = self.ARG_TYPE_NIL
