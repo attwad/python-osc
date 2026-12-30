@@ -4,7 +4,7 @@ import asyncio
 import socket
 import time
 import warnings
-from collections.abc import AsyncGenerator, Awaitable, Generator, Iterable
+from collections.abc import AsyncGenerator, Generator, Iterable
 from contextlib import suppress
 from types import TracebackType
 from typing import Self
@@ -260,14 +260,23 @@ class AsyncTCPClient:
         self.writer: asyncio.StreamWriter | None = None
 
     async def __aenter__(self) -> Self:
-        await self.__open__()
+        await self.open()
         return self
 
-    async def __open__(self) -> None:
+    async def open(self) -> None:
+        """Open the asynchronous TCP connection.
+
+        If a connection is already open, it is closed first.
+        """
+        if self.writer is not None:
+            await self.close()
         async with asyncio.timeout(self._timeout):
             self.reader, self.writer = await asyncio.open_connection(
                 self.address, self.port, family=self.family
             )
+
+    async def __open__(self) -> None:
+        await self.open()
 
     async def __aexit__(
         self,
@@ -277,7 +286,7 @@ class AsyncTCPClient:
     ) -> None:
         await self.close()
 
-    def send(self, content: OscMessage | OscBundle) -> Awaitable[None]:
+    async def send(self, content: OscMessage | OscBundle) -> None:
         """Sends an :class:`~pythonosc.osc_message.OscMessage` or :class:`~pythonosc.osc_bundle.OscBundle` via TCP
 
         Args:
@@ -285,8 +294,19 @@ class AsyncTCPClient:
         """
         if self.writer is None:
             raise RuntimeError("Client is not connected")
-        self.writer.write(self._framing.encode(content.dgram))
-        return self.writer.drain()
+        writer = self.writer
+        writer.write(self._framing.encode(content.dgram))
+        try:
+            async with asyncio.timeout(self._timeout):
+                await writer.drain()
+        except TimeoutError:
+            # Abort the transport so partially queued bytes cannot corrupt the
+            # stream or deadlock writer.wait_closed() on close() / __aexit__.
+            self._parser.reset()
+            self.writer = None
+            self.reader = None
+            writer.transport.abort()
+            raise
 
     async def receive(self, timeout: float | None = None) -> list[bytes]:
         """Receive one or more complete OSC datagrams asynchronously from the TCP stream.
@@ -330,6 +350,7 @@ class AsyncTCPClient:
     async def close(self) -> None:
         self._parser.reset()
         if self.writer is None:
+            self.reader = None
             return
         writer = self.writer
         self.writer = None
@@ -338,8 +359,13 @@ class AsyncTCPClient:
             with suppress(OSError):
                 writer.write_eof()
         writer.close()
-        with suppress(OSError):
-            await writer.wait_closed()
+        try:
+            async with asyncio.timeout(self._timeout):
+                await writer.wait_closed()
+        except TimeoutError:
+            writer.transport.abort()
+        except OSError:
+            pass
 
 
 class AsyncSimpleTCPClient(AsyncTCPClient):

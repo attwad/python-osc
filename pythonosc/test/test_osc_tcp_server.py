@@ -206,7 +206,7 @@ class TestTCP_1_1_Handler(unittest.TestCase):
 
     def test_recv_abrupt_disconnect_closes_cleanly(self):
         self.dispatcher.map("/SYNC", self.mock_meth)
-        for exc_cls in (ConnectionResetError, BrokenPipeError):
+        for exc_cls in (ConnectionResetError, BrokenPipeError, ConnectionAbortedError):
             with self.subTest(exc=exc_cls.__name__):
                 mock_sock = mock.Mock()
                 mock_sock.recv.side_effect = exc_cls("peer closed")
@@ -219,7 +219,7 @@ class TestTCP_1_1_Handler(unittest.TestCase):
 
     def test_sendall_abrupt_disconnect_closes_cleanly(self):
         self.dispatcher.map("/SYNC", lambda address: "/reply")
-        for exc_cls in (ConnectionResetError, BrokenPipeError):
+        for exc_cls in (ConnectionResetError, BrokenPipeError, ConnectionAbortedError):
             with self.subTest(exc=exc_cls.__name__):
                 mock_sock = mock.Mock()
                 mock_sock.recv.side_effect = [
@@ -431,6 +431,23 @@ class TestOSCTCPServer(unittest.TestCase):
             mock_activate.assert_not_called()
             self.assertEqual(server.timeout, 5.0)
             self.assertEqual(server.max_buffer_size, 4096)
+
+    def test_init_invalid_max_buffer_size_raises(self):
+        for bad in (0, -1, False, True, 1.5, float("nan"), float("inf")):
+            with self.subTest(max_buffer_size=bad), self.assertRaises(ValueError):
+                osc_tcp_server.BlockingOSCTCPServer(
+                    ("127.0.0.1", 0),
+                    dispatcher.Dispatcher(),
+                    bind_and_activate=False,
+                    max_buffer_size=bad,  # type: ignore[arg-type]
+                )
+            with self.subTest(async_max_buffer_size=bad), self.assertRaises(ValueError):
+                osc_tcp_server.AsyncOSCTCPServer(
+                    "127.0.0.1",
+                    0,
+                    dispatcher.Dispatcher(),
+                    max_buffer_size=bad,  # type: ignore[arg-type]
+                )
 
 
 class TestAsync1_1Handler(unittest.IsolatedAsyncioTestCase):
@@ -668,7 +685,7 @@ class TestAsync1_1Handler(unittest.IsolatedAsyncioTestCase):
 
     async def test_read_abrupt_disconnect_closes_cleanly(self):
         self.dispatcher.map("/SYNC", self.mock_meth)
-        for exc_cls in (ConnectionResetError, BrokenPipeError):
+        for exc_cls in (ConnectionResetError, BrokenPipeError, ConnectionAbortedError):
             with self.subTest(exc=exc_cls.__name__):
                 self.mock_writer.close.reset_mock()
                 self.mock_writer.wait_closed.reset_mock()
@@ -682,7 +699,7 @@ class TestAsync1_1Handler(unittest.IsolatedAsyncioTestCase):
 
     async def test_drain_abrupt_disconnect_closes_cleanly(self):
         self.dispatcher.map("/SYNC", lambda address: "/reply")
-        for exc_cls in (ConnectionResetError, BrokenPipeError):
+        for exc_cls in (ConnectionResetError, BrokenPipeError, ConnectionAbortedError):
             with self.subTest(exc=exc_cls.__name__):
                 self.mock_writer.close.reset_mock()
                 self.mock_writer.wait_closed.reset_mock()
