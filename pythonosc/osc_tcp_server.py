@@ -73,7 +73,11 @@ def get_framing(mode: str) -> Framing:
 
 
 def _validate_max_buffer_size(max_buffer_size: int) -> int:
-    if isinstance(max_buffer_size, bool) or max_buffer_size <= 0:
+    if (
+        isinstance(max_buffer_size, bool)
+        or not isinstance(max_buffer_size, int)
+        or max_buffer_size <= 0
+    ):
         raise ValueError(
             f"max_buffer_size must be a positive integer, got {max_buffer_size!r}"
         )

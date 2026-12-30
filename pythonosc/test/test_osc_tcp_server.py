@@ -431,20 +431,20 @@ class TestOSCTCPServer(unittest.TestCase):
             self.assertEqual(server.max_buffer_size, 4096)
 
     def test_init_invalid_max_buffer_size_raises(self):
-        for bad in (0, -1, False, True):
+        for bad in (0, -1, False, True, 1.5, float("nan"), float("inf")):
             with self.subTest(max_buffer_size=bad), self.assertRaises(ValueError):
                 osc_tcp_server.BlockingOSCTCPServer(
                     ("127.0.0.1", 0),
                     dispatcher.Dispatcher(),
                     bind_and_activate=False,
-                    max_buffer_size=bad,
+                    max_buffer_size=bad,  # type: ignore[arg-type]
                 )
             with self.subTest(async_max_buffer_size=bad), self.assertRaises(ValueError):
                 osc_tcp_server.AsyncOSCTCPServer(
                     "127.0.0.1",
                     0,
                     dispatcher.Dispatcher(),
-                    max_buffer_size=bad,
+                    max_buffer_size=bad,  # type: ignore[arg-type]
                 )
 
 

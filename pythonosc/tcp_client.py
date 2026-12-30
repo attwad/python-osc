@@ -262,9 +262,19 @@ class AsyncTCPClient:
         """
         if self.writer is None:
             raise RuntimeError("Client is not connected")
-        self.writer.write(self._framing.encode(content.dgram))
-        async with asyncio.timeout(self._timeout):
-            await self.writer.drain()
+        writer = self.writer
+        writer.write(self._framing.encode(content.dgram))
+        try:
+            async with asyncio.timeout(self._timeout):
+                await writer.drain()
+        except TimeoutError:
+            # Abort the transport so partially queued bytes cannot corrupt the
+            # stream or deadlock writer.wait_closed() on close() / __aexit__.
+            self._parser.reset()
+            self.writer = None
+            self.reader = None
+            writer.transport.abort()
+            raise
 
     async def receive(self, timeout: float | None = None) -> list[bytes]:
         """Receive one or more complete OSC datagrams asynchronously from the TCP stream.
@@ -308,6 +318,7 @@ class AsyncTCPClient:
     async def close(self) -> None:
         self._parser.reset()
         if self.writer is None:
+            self.reader = None
             return
         writer = self.writer
         self.writer = None
@@ -316,8 +327,13 @@ class AsyncTCPClient:
             with suppress(OSError):
                 writer.write_eof()
         writer.close()
-        with suppress(OSError):
-            await writer.wait_closed()
+        try:
+            async with asyncio.timeout(self._timeout):
+                await writer.wait_closed()
+        except TimeoutError:
+            writer.transport.abort()
+        except OSError:
+            pass
 
 
 class AsyncSimpleTCPClient(AsyncTCPClient):

@@ -802,6 +802,9 @@ class TestAsyncTcpClient(unittest.IsolatedAsyncioTestCase):
         ) as client:
             with self.assertRaises(TimeoutError):
                 await client.send(osc_message_builder.build_msg("/ping"))
+            mock_writer.transport.abort.assert_called_once()
+            self.assertIsNone(client.writer)
+            self.assertIsNone(client.reader)
 
     @mock.patch("asyncio.open_connection")
     async def test_open_closes_previous_connection_on_reentry(self, mock_open_conn):
