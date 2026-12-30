@@ -28,8 +28,7 @@ def _build_reply_dgram(reply: Any) -> bytes:
     if isinstance(reply, tuple):
         if not reply:
             raise ValueError("Reply tuple must contain at least an OSC address")
-        # A list, as build_msg() takes a tuple of 4 bytes for a MIDI packet.
-        return build_msg(reply[0], list(reply[1:])).dgram
+        return build_msg(reply[0], reply[1:]).dgram
     if isinstance(reply, str):
         return build_msg(reply, []).dgram
     raise TypeError(

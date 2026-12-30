@@ -186,7 +186,14 @@ class TestMidi(unittest.TestCase):
         }
 
         for dgram, expected in cases.items():
-            self.assertEqual(expected, osc_types.get_midi(dgram, 0))
+            parsed, next_idx = osc_types.get_midi(dgram, 0)
+            self.assertIsInstance(parsed, osc_types.MidiPacket)
+            self.assertEqual(expected, (parsed, next_idx))
+
+        pkt, _ = osc_types.get_midi(b"\x01\x90\x3c\x7f", 0)
+        self.assertEqual(
+            (pkt.port_id, pkt.status, pkt.data1, pkt.data2), (1, 0x90, 60, 127)
+        )
 
     def test_get_midi_raises_on_type_error(self):
         cases = [b"", True]
@@ -212,6 +219,10 @@ class TestMidi(unittest.TestCase):
         self.assertEqual(b"\x00\x00\x00\x00", osc_types.write_midi((0, 0, 0, 0)))
         self.assertEqual(
             b"\xff\xff\xff\xff", osc_types.write_midi((255, 255, 255, 255))
+        )
+        self.assertEqual(
+            b"\x01\x90\x3c\x7f",
+            osc_types.write_midi(osc_types.MidiPacket(1, 0x90, 60, 127)),
         )
 
     def test_write_midi_rejects_non_sized_and_wrong_length(self):
@@ -263,7 +274,13 @@ class TestDate(unittest.TestCase):
         }
 
         for dgram, expected in cases.items():
-            self.assertEqual(expected, osc_types.get_timetag(dgram, 0))
+            parsed, next_idx = osc_types.get_timetag(dgram, 0)
+            self.assertIsInstance(parsed, osc_types.Timetag)
+            self.assertEqual(expected, (parsed, next_idx))
+
+        tt, _ = osc_types.get_timetag(b"\xde\x9c\x91\xbf\x00\x01\x00\x00", 0)
+        self.assertEqual(tt.time, datetime(2018, 5, 8, 21, 14, 39))
+        self.assertEqual(tt.fraction, 65536)
 
     def test_get_timetag_raises_on_wrong_start_index_negative(self):
         self.assertRaises(
@@ -322,10 +339,11 @@ class TestDate(unittest.TestCase):
                 self.assertEqual(encoded, osc_types.write_timetag(parsed))
 
     def test_write_timetag_datetime_tuple_and_timezone(self):
-        naive = (datetime(2018, 5, 8, 21, 14, 39), 65536)
+        naive = osc_types.Timetag(datetime(2018, 5, 8, 21, 14, 39), 65536)
         encoded = osc_types.write_timetag(naive)
         self.assertEqual(b"\xde\x9c\x91\xbf\x00\x01\x00\x00", encoded)
         self.assertEqual((naive, 8), osc_types.get_timetag(encoded, 0))
+        self.assertEqual(encoded, osc_types.write_timetag((naive.time, naive.fraction)))
 
         # Aware datetime in non-UTC offset converts to the same UTC instant.
         offset_tz = timezone(timedelta(hours=2))

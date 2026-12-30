@@ -174,34 +174,47 @@ class TestOscMessageBuilder(unittest.TestCase):
         builder.add_arg(True)
         self.assertEqual(builder.args, [("i", 0), ("i", 1), ("F", False), ("T", True)])
 
-    def test_build_msg_midi_packet_4_tuple(self):
-        for packet in [(1, 145, 36, 125), (0, 0, 0, 0), (255, 255, 255, 255)]:
+    def test_build_msg_midi_packet(self):
+        self.assertIs(osc_message_builder.MidiPacket, osc_types.MidiPacket)
+        self.assertIs(osc_message.MidiPacket, osc_types.MidiPacket)
+        for packet in [
+            osc_types.MidiPacket(1, 145, 36, 125),
+            osc_types.MidiPacket(0, 0, 0, 0),
+            osc_types.MidiPacket(255, 255, 255, 255),
+        ]:
             with self.subTest(packet=packet):
                 msg = osc_message_builder.build_msg("/midi", packet)
                 explicit = osc_message_builder.OscMessageBuilder("/midi")
                 explicit.add_arg(packet, explicit.ARG_TYPE_MIDI)
                 self.assertEqual(msg.dgram, explicit.build().dgram)
                 self.assertEqual(msg.params, [packet])
+                self.assertIsInstance(msg.params[0], osc_types.MidiPacket)
 
     def test_midi_packet_out_of_range_raises_instead_of_wrapping(self):
-        for packet in [(1, 2, 3, 300), (256, 0, 0, 0), (-1, 0, 0, 0)]:
-            with self.subTest(packet=packet):
+        for raw in [(1, 2, 3, 300), (256, 0, 0, 0), (-1, 0, 0, 0)]:
+            with self.subTest(packet=raw):
                 inferred = osc_message_builder.OscMessageBuilder("/midi")
-                inferred.add_arg(packet)
+                inferred.add_arg(osc_types.MidiPacket(*raw))
                 self.assertRaises(osc_message_builder.BuildError, inferred.build)
 
                 explicit = osc_message_builder.OscMessageBuilder("/midi")
-                explicit.add_arg(packet, explicit.ARG_TYPE_MIDI)
+                explicit.add_arg(raw, explicit.ARG_TYPE_MIDI)
                 self.assertRaises(osc_message_builder.BuildError, explicit.build)
 
     def test_build_msg_midi_packets_in_list(self):
-        packets = [(1, 145, 36, 125), (0, 128, 36, 0)]
+        packets = [
+            osc_types.MidiPacket(1, 145, 36, 125),
+            osc_types.MidiPacket(0, 128, 36, 0),
+        ]
         msg = osc_message_builder.build_msg("/midi", packets)
         self.assertEqual(msg.params, packets)
+        self.assertTrue(all(isinstance(p, osc_types.MidiPacket) for p in msg.params))
 
-    def test_build_msg_non_midi_iterables_unpacked(self):
+    def test_build_msg_plain_iterables_unpacked(self):
+        dt = datetime(2024, 1, 1, 0, 0, 0)
         cases = [
             ([1, 145, 36, 125], [1, 145, 36, 125]),
+            ((1, 145, 36, 125), [1, 145, 36, 125]),
             (("a", "b", "c", "d"), ["a", "b", "c", "d"]),
             ((1.0, 2.0, 3.0, 4.0), [1.0, 2.0, 3.0, 4.0]),
             ((True, False, True, False), [True, False, True, False]),
@@ -209,6 +222,7 @@ class TestOscMessageBuilder(unittest.TestCase):
             ((0, 0, 0, 256), [0, 0, 0, 256]),
             ((1, 2, 3), [1, 2, 3]),
             ((1, 2, 3, 4, 5), [1, 2, 3, 4, 5]),
+            ((dt, 0), [osc_types.Timetag(dt, 0), 0]),
         ]
         for value, expected in cases:
             with self.subTest(value=value):
@@ -266,6 +280,37 @@ class TestOscMessageBuilder(unittest.TestCase):
                 builder.add_arg([], arg_type)
                 msg = builder.build()
                 self.assertEqual([[]], msg.params)
+
+    def test_add_arg_tuple_array_inference_uniform_for_all_lengths(self):
+        dt = datetime(2024, 1, 1, 0, 0, 0)
+        builder = osc_message_builder.OscMessageBuilder("/test")
+        builder.add_arg(())
+        builder.add_arg((1,))
+        builder.add_arg((dt, 0))
+        builder.add_arg((1, "x", (2.5, True)))
+        builder.add_arg((1, 2, 3, 4))
+        builder.add_arg((1.0, 2.0, 3.0, 4.0))
+        builder.add_arg(("a", "b", "c", "d"))
+        builder.add_arg((1, 2, 3, 4, 5))
+        msg = builder.build()
+        self.assertEqual(
+            [
+                [],
+                [1],
+                [osc_types.Timetag(dt, 0), 0],
+                [1, "x", [2.5, True]],
+                [1, 2, 3, 4],
+                [1.0, 2.0, 3.0, 4.0],
+                ["a", "b", "c", "d"],
+                [1, 2, 3, 4, 5],
+            ],
+            msg.params,
+        )
+        # Nested tuples inside build_msg argument list also infer as OSC arrays.
+        nested = osc_message_builder.build_msg(
+            "/test", [(1, 2, 3, 4), (1.0, 2.0, 3.0, 4.0)]
+        )
+        self.assertEqual([[1, 2, 3, 4], [1.0, 2.0, 3.0, 4.0]], nested.params)
 
     def test_add_arg_empty_blob_roundtrip(self):
         builder = osc_message_builder.OscMessageBuilder("/blob")
@@ -334,37 +379,46 @@ class TestOscMessageBuilder(unittest.TestCase):
         self.assertIsInstance(ctx.exception.__cause__, osc_types.BuildError)
 
     def test_timetag_building_and_roundtrip(self):
-        expected_dt = (datetime(2018, 5, 8, 21, 14, 39), 65536)
+        self.assertIs(osc_message_builder.Timetag, osc_types.Timetag)
+        self.assertIs(osc_message.Timetag, osc_types.Timetag)
+        expected_tt = osc_types.Timetag(datetime(2018, 5, 8, 21, 14, 39), 65536)
+        raw_dt_tuple = (datetime(2018, 5, 8, 21, 14, 39), 65536)
         ts = ntp.Timestamp(0xDE9C91BF, 65536)
 
-        # Explicit ARG_TYPE_TIMETAG with ntp.Timestamp, (datetime, int), datetime, IMMEDIATELY, float.
+        # Explicit ARG_TYPE_TIMETAG accepts ntp.Timestamp, Timetag, (datetime, int), datetime, IMMEDIATELY, float.
         builder = osc_message_builder.OscMessageBuilder("/t")
         builder.add_arg(ts, builder.ARG_TYPE_TIMETAG)
-        builder.add_arg(expected_dt, builder.ARG_TYPE_TIMETAG)
+        builder.add_arg(expected_tt, builder.ARG_TYPE_TIMETAG)
+        builder.add_arg(raw_dt_tuple, builder.ARG_TYPE_TIMETAG)
         builder.add_arg(datetime(1970, 1, 1, 0, 0, 0), builder.ARG_TYPE_TIMETAG)
         builder.add_arg(osc_types.IMMEDIATELY, builder.ARG_TYPE_TIMETAG)
         builder.add_arg(1569899476.167749, builder.ARG_TYPE_TIMETAG)
         msg = builder.build()
         self.assertEqual(
             [
-                expected_dt,
-                expected_dt,
-                (datetime(1970, 1, 1, 0, 0, 0), 0),
-                (datetime(1900, 1, 1, 0, 0, 0), 1),
+                expected_tt,
+                expected_tt,
+                expected_tt,
+                osc_types.Timetag(datetime(1970, 1, 1, 0, 0, 0), 0),
+                osc_types.Timetag(datetime(1900, 1, 1, 0, 0, 0), 1),
                 osc_types.get_timetag(osc_types.write_date(1569899476.167749), 0)[0],
             ],
             msg.params,
         )
+        self.assertTrue(all(isinstance(p, osc_types.Timetag) for p in msg.params))
 
         # Inferred timetag via OscMessageBuilder and build_msg round-trips bit-identically.
         from_ts = osc_message_builder.build_msg("/t", ts)
-        self.assertEqual([expected_dt], from_ts.params)
+        self.assertEqual([expected_tt], from_ts.params)
+        self.assertIsInstance(from_ts.params[0], osc_types.Timetag)
         roundtripped = osc_message_builder.build_msg("/t", from_ts.params[0])
         self.assertEqual(from_ts.dgram, roundtripped.dgram)
         from_dt = osc_message_builder.build_msg("/t", datetime(2024, 1, 1, 0, 0, 0))
-        self.assertEqual([(datetime(2024, 1, 1, 0, 0, 0), 0)], from_dt.params)
+        self.assertEqual(
+            [osc_types.Timetag(datetime(2024, 1, 1, 0, 0, 0), 0)], from_dt.params
+        )
 
-        for bad_tt in ("not-a-timetag", True, ntp.Timestamp(-1, 0)):
+        for bad_tt in ("not-a-timetag", True, ntp.Timestamp(-1, 0), (1, 2)):
             with self.subTest(bad_tt=bad_tt):
                 bad_builder = osc_message_builder.OscMessageBuilder("/t")
                 bad_builder.add_arg(bad_tt, bad_builder.ARG_TYPE_TIMETAG)
@@ -436,7 +490,9 @@ class TestOscMessageBuilder(unittest.TestCase):
                 expected = osc_message_builder.build_msg("/int", int_val)
                 self.assertEqual(msg.dgram, expected.dgram)
 
-        expected_midi = osc_message_builder.build_msg("/midi", (1, 145, 36, 125))
+        expected_midi = osc_message_builder.build_msg(
+            "/midi", osc_types.MidiPacket(1, 145, 36, 125)
+        )
         midi_tuples: list[Any] = [
             (
                 IntegralScalar(1),
@@ -454,9 +510,10 @@ class TestOscMessageBuilder(unittest.TestCase):
         ]
         for midi_tuple in midi_tuples:
             with self.subTest(midi_tuple=midi_tuple):
-                msg = osc_message_builder.build_msg("/midi", midi_tuple)
+                packet: Any = osc_types.MidiPacket(*midi_tuple)
+                msg = osc_message_builder.build_msg("/midi", packet)
                 self.assertEqual(msg.dgram, expected_midi.dgram)
-                self.assertEqual(msg.params, [(1, 145, 36, 125)])
+                self.assertEqual(msg.params, [osc_types.MidiPacket(1, 145, 36, 125)])
 
                 explicit = osc_message_builder.OscMessageBuilder("/midi")
                 explicit.add_arg(midi_tuple, explicit.ARG_TYPE_MIDI)
