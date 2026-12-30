@@ -108,14 +108,20 @@ class OscMessageBuilder:
         return self._args
 
     def _valid_type(self, arg_type: object) -> bool:
-        stack: list[object] = [arg_type]
+        stack: list[tuple[object, int]] = [(arg_type, 0)]
         while stack:
-            current = stack.pop()
+            current, depth = stack.pop()
             if isinstance(current, str):
                 if current not in self._SUPPORTED_ARG_TYPES:
                     return False
             elif isinstance(current, list):
-                stack.extend(current)
+                next_depth = depth + 1
+                if next_depth > osc_message.MAX_ARRAY_DEPTH:
+                    raise ValueError(
+                        f"Array nesting depth exceeds maximum of {osc_message.MAX_ARRAY_DEPTH}"
+                    )
+                for sub_type in current:
+                    stack.append((sub_type, next_depth))
             else:
                 return False
         return True
@@ -167,7 +173,7 @@ class OscMessageBuilder:
                 for v, t in zip(arg_value, arg_type, strict=True):
                     self._add_arg(v, t, depth=next_depth)
                 self._args.append((self.ARG_TYPE_ARRAY_STOP, None))
-            except ValueError:
+            except BaseException:
                 del self._args[start_len:]
                 raise
         else:

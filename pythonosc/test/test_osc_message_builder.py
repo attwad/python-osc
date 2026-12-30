@@ -601,6 +601,32 @@ class TestOscMessageBuilder(unittest.TestCase):
                         )
                     self.assertEqual([], builder.args)
 
+        # Cyclic arg_value and cyclic arg_type fail cleanly with depth ValueError.
+        cyclic_val: list[Any] = []
+        cyclic_val.append(cyclic_val)
+        builder = osc_message_builder.OscMessageBuilder("/cyclic")
+        with self.assertRaisesRegex(ValueError, "Array nesting depth exceeds maximum"):
+            builder.add_arg(cyclic_val)
+        self.assertEqual([], builder.args)
+
+        cyclic_type: list[Any] = []
+        cyclic_type.append(cyclic_type)
+        with self.assertRaisesRegex(ValueError, "Array nesting depth exceeds maximum"):
+            builder.add_arg([1], cyclic_type)
+        self.assertEqual([], builder.args)
+
+        # Rollback preserves prior args even on non-ValueError exceptions mid-array.
+        class BadList(list[Any]):
+            def __iter__(self):
+                yield 1
+                raise RuntimeError("boom")
+
+        builder_prior = osc_message_builder.OscMessageBuilder("/rollback")
+        builder_prior.add_arg(99)
+        with self.assertRaisesRegex(RuntimeError, "boom"):
+            builder_prior.add_arg(BadList([1, 2]), ["i", "i"])
+        self.assertEqual([("i", 99)], builder_prior.args)
+
     def test_build_wraps_osc_message_parse_error_as_build_error(self):
         builder = osc_message_builder.OscMessageBuilder("/bad")
         # Simulate malformed array brackets reaching OscMessage parsing.
