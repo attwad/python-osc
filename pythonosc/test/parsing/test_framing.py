@@ -208,6 +208,37 @@ class TestFramingParser:
         with raises(ValueError, match="Buffer is too large: 18 > 16"):
             parser.feed(b"[" + b"x" * 16 + b"]")
 
+        # Buffer overflow resets parser so subsequent valid frames still work.
+        assert parser.remaining == b""
+        assert parser.feed(b"[ok]") == [b"ok"]
+
+    def test_typed_and_multidimensional_memoryview_respects_max_buffer_size(
+        self,
+    ) -> None:
+        parser = FramingParser(SLIP_FRAMING, max_buffer_size=16)
+        with (
+            memoryview(b"a" * 64) as raw,
+            raw.cast("Q") as wide_view,
+            raises(ValueError, match="Buffer is too large"),
+        ):
+            parser.feed(wide_view)
+        assert parser.remaining == b""
+
+        with (
+            memoryview(b"a" * 24) as raw,
+            raw.cast("B", shape=(4, 6)) as mat_view,
+            raises(ValueError, match="Buffer is too large"),
+        ):
+            parser.feed(mat_view)
+        assert parser.remaining == b""
+
+        # Caller bytearray is released even when feed() raises.
+        caller_buf = bytearray(b"x" * 17)
+        with raises(ValueError, match="Buffer is too large"):
+            parser.feed(caller_buf)
+        caller_buf.clear()
+        assert len(caller_buf) == 0
+
     @mark.parametrize(
         "framing",
         [SquareFraming(), SLIPFraming(), BinaryLengthFraming()],
@@ -286,7 +317,10 @@ class TestFramingParser:
 
         assert parser.remaining == b""
 
-    @mark.parametrize("max_buffer_size", [0, -1, -100, False, True])
+    @mark.parametrize(
+        "max_buffer_size",
+        [0, -1, -100, False, True, 1.5, float("nan"), float("inf")],
+    )
     def test_invalid_max_buffer_size_raises(self, max_buffer_size: int) -> None:
         with raises(ValueError, match="max_buffer_size must be a positive integer"):
             FramingParser(SLIP_FRAMING, max_buffer_size=max_buffer_size)
