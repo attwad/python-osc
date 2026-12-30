@@ -1,0 +1,34 @@
+name: Bug report
+description: Report a bug or unexpected behavior in python-osc
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Describe the bug
+      description: A clear and concise description of what went wrong.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproduction
+      description: Smallest self-contained Python snippet (or raw OSC bytes) that reproduces the issue.
+      render: python
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What you expected to happen instead.
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Environment
+      description: Python version, python-osc version, and OS.
+      placeholder: "Python 3.13, python-osc 3.0.0, macOS 15"
+    validations:
+      required: true
