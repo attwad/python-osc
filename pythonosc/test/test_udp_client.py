@@ -5,7 +5,9 @@ from unittest import mock
 from pythonosc import (
     dispatcher,
     osc_bundle_builder,
+    osc_message,
     osc_message_builder,
+    osc_packet,
     udp_client,
 )
 
@@ -314,15 +316,23 @@ class TestDispatchClient(unittest.TestCase):
 
     @mock.patch("socket.socket")
     def test_simple_udp_client_get_messages_handles_bundle(self, mock_socket_ctor):
-        bundle_builder = osc_bundle_builder.OscBundleBuilder(
+        empty_bundle = osc_bundle_builder.OscBundleBuilder(
+            osc_bundle_builder.IMMEDIATELY
+        ).build()
+        inner_builder = osc_bundle_builder.OscBundleBuilder(
             osc_bundle_builder.IMMEDIATELY
         )
-        bundle_builder.add_content(osc_message_builder.build_msg("/a", 1))
-        bundle_builder.add_content(osc_message_builder.build_msg("/b", 2))
-        bundle = bundle_builder.build()
+        inner_builder.add_content(osc_message_builder.build_msg("/b", 2))
+        outer_builder = osc_bundle_builder.OscBundleBuilder(
+            osc_bundle_builder.IMMEDIATELY
+        )
+        outer_builder.add_content(osc_message_builder.build_msg("/a", 1))
+        outer_builder.add_content(inner_builder.build())
+        bundle = outer_builder.build()
         single = osc_message_builder.build_msg("/c", 3)
 
         mock_socket_ctor.return_value.recv.side_effect = [
+            empty_bundle.dgram,
             bundle.dgram,
             single.dgram,
             b"",
@@ -333,6 +343,12 @@ class TestDispatchClient(unittest.TestCase):
             [(m.address, m.params) for m in got],
             [("/a", [1]), ("/b", [2]), ("/c", [3])],
         )
+
+        # Corrupt bundles raise osc_message.ParseError (chained from osc_packet.ParseError).
+        mock_socket_ctor.return_value.recv.side_effect = [b"#bundle\x00", b""]
+        with self.assertRaises(osc_message.ParseError) as ctx:
+            list(client.get_messages())
+        self.assertIsInstance(ctx.exception.__cause__, osc_packet.ParseError)
 
 
 if __name__ == "__main__":

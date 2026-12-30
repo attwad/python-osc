@@ -7,8 +7,10 @@ from typing import Self
 from pythonosc.dispatcher import Dispatcher
 from pythonosc.osc_bundle import OscBundle
 from pythonosc.osc_message import OscMessage
+from pythonosc.osc_message import ParseError as MessageParseError
 from pythonosc.osc_message_builder import ArgValue, build_msg
 from pythonosc.osc_packet import OscPacket
+from pythonosc.osc_packet import ParseError as PacketParseError
 
 
 class UDPClient:
@@ -134,7 +136,12 @@ class SimpleUDPClient(UDPClient):
     def get_messages(
         self, timeout: float | None = None
     ) -> Generator[OscMessage, None, None]:
-        """Wait ``timeout`` seconds for a message from the server and convert it to an :class:`~pythonosc.osc_message.OscMessage`.
+        """Wait ``timeout`` seconds for packets from the server and yield :class:`~pythonosc.osc_message.OscMessage` instances.
+
+        Incoming :class:`~pythonosc.osc_bundle.OscBundle` packets are unpacked
+        into their contained messages. Raises
+        :class:`~pythonosc.osc_message.ParseError` if a received packet cannot
+        be parsed.
 
         Args:
             timeout: Time in seconds to wait for a message.
@@ -143,7 +150,11 @@ class SimpleUDPClient(UDPClient):
         msg = self.receive(timeout)
         while msg:
             if OscBundle.dgram_is_bundle(msg):
-                for timed in OscPacket(msg).messages:
+                try:
+                    packet = OscPacket(msg)
+                except PacketParseError as err:
+                    raise MessageParseError(str(err)) from err
+                for timed in packet.messages:
                     yield timed.message
             else:
                 yield OscMessage(msg)

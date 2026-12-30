@@ -642,6 +642,12 @@ class TestAsyncIOOSCUDPServerLoopOptions(unittest.TestCase):
             loop.close()
 
     def test_udp_and_async_udp_normalize_ipv6_client_address_for_dispatcher(self):
+        self.assertEqual(
+            osc_server._normalize_client_address(("127.0.0.1", True)), ("", 0)
+        )
+        self.assertEqual(
+            osc_server._normalize_client_address("/tmp/unix.sock"), ("", 0)
+        )
         ipv6_addr = ("fe80::1", 54321, 0, 7)
 
         # Synchronous UDP handler normalizes to (host, port) for dispatcher

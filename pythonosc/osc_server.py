@@ -22,6 +22,7 @@ def _normalize_client_address(addr: object) -> tuple[str, int]:
         isinstance(addr, tuple)
         and len(addr) >= 2
         and isinstance(addr[0], str)
+        and not isinstance(addr[1], bool)
         and isinstance(addr[1], int)
     ):
         return (addr[0], addr[1])

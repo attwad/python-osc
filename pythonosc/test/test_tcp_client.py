@@ -3,7 +3,13 @@ import socket
 import unittest
 from unittest import mock
 
-from pythonosc import osc_bundle_builder, osc_message_builder, tcp_client
+from pythonosc import (
+    osc_bundle_builder,
+    osc_message,
+    osc_message_builder,
+    osc_packet,
+    tcp_client,
+)
 from pythonosc.dispatcher import Dispatcher
 from pythonosc.parsing import slip
 
@@ -787,6 +793,9 @@ class TestAsyncTcpClient(unittest.IsolatedAsyncioTestCase):
 
     @mock.patch("socket.socket")
     def test_simple_tcp_client_get_messages_handles_bundle(self, mock_socket_ctor):
+        empty_bundle = osc_bundle_builder.OscBundleBuilder(
+            osc_bundle_builder.IMMEDIATELY
+        ).build()
         bundle_builder = osc_bundle_builder.OscBundleBuilder(
             osc_bundle_builder.IMMEDIATELY
         )
@@ -796,7 +805,9 @@ class TestAsyncTcpClient(unittest.IsolatedAsyncioTestCase):
         single = osc_message_builder.build_msg("/c", 3)
 
         mock_socket_ctor.return_value.recv.side_effect = [
-            slip.encode(bundle.dgram) + slip.encode(single.dgram),
+            slip.encode(empty_bundle.dgram)
+            + slip.encode(bundle.dgram)
+            + slip.encode(single.dgram),
             b"",
         ]
         with tcp_client.SimpleTCPClient("127.0.0.1", 31337) as client:
@@ -806,10 +817,24 @@ class TestAsyncTcpClient(unittest.IsolatedAsyncioTestCase):
             [("/a", [1]), ("/b", [2]), ("/c", [3])],
         )
 
+        mock_socket_ctor.return_value.recv.side_effect = [
+            slip.encode(b"#bundle\x00"),
+            b"",
+        ]
+        with (
+            tcp_client.SimpleTCPClient("127.0.0.1", 31337) as client,
+            self.assertRaises(osc_message.ParseError) as ctx,
+        ):
+            list(client.get_messages())
+        self.assertIsInstance(ctx.exception.__cause__, osc_packet.ParseError)
+
     @mock.patch("asyncio.open_connection")
     async def test_async_simple_tcp_client_get_messages_handles_bundle(
         self, mock_open_conn
     ):
+        empty_bundle = osc_bundle_builder.OscBundleBuilder(
+            osc_bundle_builder.IMMEDIATELY
+        ).build()
         bundle_builder = osc_bundle_builder.OscBundleBuilder(
             osc_bundle_builder.IMMEDIATELY
         )
@@ -821,7 +846,9 @@ class TestAsyncTcpClient(unittest.IsolatedAsyncioTestCase):
         mock_reader = mock.Mock()
         mock_reader.read = mock.AsyncMock(
             side_effect=[
-                slip.encode(bundle.dgram) + slip.encode(single.dgram),
+                slip.encode(empty_bundle.dgram)
+                + slip.encode(bundle.dgram)
+                + slip.encode(single.dgram),
                 b"",
             ]
         )
@@ -836,6 +863,14 @@ class TestAsyncTcpClient(unittest.IsolatedAsyncioTestCase):
             [(m.address, m.params) for m in got],
             [("/a", [1]), ("/b", [2]), ("/c", [3])],
         )
+
+        mock_reader.read = mock.AsyncMock(
+            side_effect=[slip.encode(b"#bundle\x00"), b""]
+        )
+        async with tcp_client.AsyncSimpleTCPClient("127.0.0.1", 31337) as client:
+            with self.assertRaises(osc_message.ParseError) as ctx:
+                [m async for m in client.get_messages()]
+            self.assertIsInstance(ctx.exception.__cause__, osc_packet.ParseError)
 
 
 if __name__ == "__main__":
