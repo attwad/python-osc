@@ -164,7 +164,8 @@ class TestAddressPattern(unittest.TestCase):
             ("/" + "*a" * 30 + "*b", "/" + "a" * 35 + "c"),
             ("//a" * 35 + "//b", "/a" * 35 + "/c"),
             ("/" + "{a,aa}" * 35 + "b", "/" + "a" * 35 + "c"),
-            ("/" + "*{}" * 20000 + "x", "/" + "a" * 80 + "y"),
+            ("/" + "*{}" * 500 + "x", "/" + "a" * 80 + "y"),
+            ("/*[" + "a-b" * 1000 + "]", "/" + "z" * 80),
         ]
         for pattern, target in cases:
             with self.subTest(pattern=pattern[:24]):
@@ -172,18 +173,22 @@ class TestAddressPattern(unittest.TestCase):
                 compiled = compile_address_pattern(pattern)
                 assert compiled is not None
                 self.assertFalse(compiled.match(target))
-                self.assertLess(time.monotonic() - start, 0.5)
+                self.assertLess(time.monotonic() - start, 0.2)
 
-        # Patterns exceeding MAX_PATTERN_STATES are rejected quickly without OOM.
+        # Patterns exceeding MAX_PATTERN_LENGTH or MAX_PATTERN_STATES are rejected
+        # quickly without polluting the LRU cache.
+        compile_address_pattern.cache_clear()
         for huge in (
             "/*" + "a" * 60000,
             "/" + "{a,}" * 20000,
+            "/*[" + "a-b" * 20000 + "]",
             "//" * 2 + "a" * 5000,
         ):
             with self.subTest(huge=huge[:20]):
                 start = time.monotonic()
                 self.assertIsNone(compile_address_pattern(huge))
                 self.assertLess(time.monotonic() - start, 0.2)
+        self.assertEqual(compile_address_pattern.cache_info().currsize, 0)
 
         # Wildcard matcher runs in linear time even with long repeated prefixes.
         start = time.monotonic()

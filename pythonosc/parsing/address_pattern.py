@@ -1,11 +1,14 @@
 """Non-backtracking matchers for OSC 1.0/1.1 address patterns and wildcards."""
 
+import bisect
 import functools
 import re
 
 #: Matches characters/sequences that indicate an OSC address pattern rather than an exact address.
 PATTERN_META_RE = re.compile(r"[*?\[{]|//")
 
+#: Maximum length of an untrusted OSC address pattern accepted for compilation.
+MAX_PATTERN_LENGTH = 4096
 #: Maximum number of NFA states allowed when compiling an untrusted OSC address pattern.
 MAX_PATTERN_STATES = 1024
 
@@ -13,13 +16,34 @@ _MATCH_LITERAL = 0
 _MATCH_NON_SLASH = 1
 _MATCH_CHARSET = 2
 
-_CharSetData = tuple[bool, frozenset[str], tuple[tuple[str, str], ...]]
+_CharSetData = tuple[bool, frozenset[str], tuple[str, ...], tuple[str, ...]]
 _Transition = tuple[int, str | _CharSetData | None, int]
 
 
+def _merge_ranges(
+    ranges: list[tuple[str, str]],
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    if not ranges:
+        return (), ()
+    sorted_ranges = sorted(ranges)
+    starts: list[str] = [sorted_ranges[0][0]]
+    ends: list[str] = [sorted_ranges[0][1]]
+    for lo, hi in sorted_ranges[1:]:
+        if ord(lo) <= ord(ends[-1]) + 1:
+            if hi > ends[-1]:
+                ends[-1] = hi
+        else:
+            starts.append(lo)
+            ends.append(hi)
+    return tuple(starts), tuple(ends)
+
+
 def _match_charset(ch: str, charset: _CharSetData) -> bool:
-    negated, chars, ranges = charset
-    matched = ch in chars or any(lo <= ch <= hi for lo, hi in ranges)
+    negated, chars, range_starts, range_ends = charset
+    matched = ch in chars
+    if not matched and range_starts:
+        idx = bisect.bisect_right(range_starts, ch) - 1
+        matched = idx >= 0 and ch <= range_ends[idx]
     return not matched if negated else matched
 
 
@@ -138,7 +162,9 @@ class CompiledWildcardAddress:
 
 
 @functools.lru_cache(maxsize=1024)
-def compile_address_pattern(address_pattern: str) -> CompiledAddressPattern | None:
+def _compile_address_pattern_cached(
+    address_pattern: str,
+) -> CompiledAddressPattern | None:
     """Convert an OSC Address Pattern to a non-backtracking Thompson NFA matcher.
 
     Supports OSC 1.0 pattern syntax (``*``, ``?``, ``[...]``, ``{...}``) and
@@ -245,9 +271,10 @@ def compile_address_pattern(address_pattern: str) -> CompiledAddressPattern | No
             nxt = new_state()
             if nxt is None:
                 return None
+            range_starts, range_ends = _merge_ranges(ranges)
             raw_transitions[current] = (
                 _MATCH_CHARSET,
-                (negated, frozenset(chars), tuple(ranges)),
+                (negated, frozenset(chars), range_starts, range_ends),
                 nxt,
             )
             current = nxt
@@ -318,6 +345,24 @@ def compile_address_pattern(address_pattern: str) -> CompiledAddressPattern | No
         eps_edges=eps_tuple,
         transitions=tuple(raw_transitions),
     )
+
+
+class _CachedAddressPatternCompiler:
+    """Bounded-length caching wrapper around :func:`_compile_address_pattern_cached`."""
+
+    def __call__(self, address_pattern: str) -> CompiledAddressPattern | None:
+        if len(address_pattern) > MAX_PATTERN_LENGTH:
+            return None
+        return _compile_address_pattern_cached(address_pattern)
+
+    def cache_info(self) -> functools._CacheInfo:
+        return _compile_address_pattern_cached.cache_info()
+
+    def cache_clear(self) -> None:
+        _compile_address_pattern_cached.cache_clear()
+
+
+compile_address_pattern = _CachedAddressPatternCompiler()
 
 
 @functools.lru_cache(maxsize=1024)
