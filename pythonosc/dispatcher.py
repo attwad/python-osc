@@ -47,9 +47,105 @@ class _MappingsSnapshot:
     wildcard_mappings: tuple[tuple[int, str, tuple["Handler", ...]], ...]
 
 
+_MATCH_LITERAL = 0
+_MATCH_NON_SLASH = 1
+_MATCH_CHARSET = 2
+
+_CharSetData = tuple[bool, frozenset[str], tuple[tuple[str, str], ...]]
+_Transition = tuple[int, str | _CharSetData | None, int]
+
+
+def _match_charset(ch: str, charset: _CharSetData) -> bool:
+    negated, chars, ranges = charset
+    matched = ch in chars or any(lo <= ch <= hi for lo, hi in ranges)
+    return not matched if negated else matched
+
+
+class _CompiledAddressPattern:
+    """Non-backtracking NFA matcher for OSC 1.0/1.1 address patterns."""
+
+    __slots__ = ("_accept_bit", "_start_mask", "_trans_mask", "_transitions")
+
+    def __init__(
+        self,
+        start_mask: int,
+        accept_bit: int,
+        trans_mask: int,
+        transitions: tuple[_Transition | None, ...],
+    ) -> None:
+        self._start_mask = start_mask
+        self._accept_bit = accept_bit
+        self._trans_mask = trans_mask
+        self._transitions = transitions
+
+    def match(self, address: str) -> bool:
+        active = self._start_mask
+        trans_mask = self._trans_mask
+        transitions = self._transitions
+        for ch in address:
+            next_active = 0
+            bits = active & trans_mask
+            while bits:
+                lsb = bits & -bits
+                state = lsb.bit_length() - 1
+                bits ^= lsb
+                trans = transitions[state]
+                assert trans is not None
+                kind, data, target_mask = trans
+                if kind == _MATCH_LITERAL:
+                    if ch == data:
+                        next_active |= target_mask
+                elif kind == _MATCH_NON_SLASH:
+                    if ch != "/":
+                        next_active |= target_mask
+                else:
+                    assert isinstance(data, tuple)
+                    if ch != "/" and _match_charset(ch, data):
+                        next_active |= target_mask
+            if not next_active:
+                return False
+            active = next_active
+        return bool(active & self._accept_bit)
+
+
+class _CompiledWildcardAddress:
+    """Linear-time matcher for server-side mapped addresses containing ``*``."""
+
+    __slots__ = ("_pattern",)
+
+    def __init__(self, pattern: str) -> None:
+        self._pattern = re.sub(r"\*+", "*", pattern)
+
+    def match(self, address: str) -> str | None:
+        pat = self._pattern
+        p_len = len(pat)
+        s_len = len(address)
+        pi = 0
+        si = 0
+        star_pi = -1
+        star_si = 0
+        while si < s_len:
+            if pi < p_len and pat[pi] == "*":
+                star_pi = pi
+                star_si = si
+                pi += 1
+            elif pi < p_len and pat[pi] == address[si]:
+                pi += 1
+                si += 1
+            elif star_pi != -1 and address[star_si] != "\n":
+                star_si += 1
+                si = star_si
+                pi = star_pi + 1
+            else:
+                return None
+        while pi < p_len and pat[pi] == "*":
+            pi += 1
+        return address if pi == p_len else None
+
+
 @functools.lru_cache(maxsize=1024)
-def _compile_address_pattern(address_pattern: str) -> re.Pattern[str] | None:
-    """Convert an OSC Address Pattern to a compiled Python regular expression.
+def _compile_address_pattern(address_pattern: str) -> _CompiledAddressPattern | None:
+    """Convert an OSC Address Pattern to a non-backtracking NFA matcher.
 
     Supports OSC 1.0 pattern syntax (``*``, ``?``, ``[...]``, ``{...}``) and
     the OSC 1.1 ``//`` operator (Freed & Schmeder, NIME 2009), which matches
@@ -57,91 +153,158 @@ def _compile_address_pattern(address_pattern: str) -> re.Pattern[str] | None:
 
     Spec: https://opensoundcontrol.stanford.edu/spec-1_0.html#osc-address-patterns
     """
-    pattern = "^"
+    raw_transitions: list[tuple[int, str | _CharSetData | None, int] | None] = []
+    eps_edges: list[list[int]] = []
+
+    def new_state() -> int:
+        state_id = len(raw_transitions)
+        raw_transitions.append(None)
+        eps_edges.append([])
+        return state_id
+
+    current = new_state()
     i = 0
-    while i < len(address_pattern):
+    pat_len = len(address_pattern)
+    while i < pat_len:
         c = address_pattern[i]
-        if c == "/" and i + 1 < len(address_pattern) and address_pattern[i + 1] == "/":
-            while i + 1 < len(address_pattern) and address_pattern[i + 1] == "/":
+        if c == "/" and i + 1 < pat_len and address_pattern[i + 1] == "/":
+            while i + 1 < pat_len and address_pattern[i + 1] == "/":
                 i += 1
-            pattern += "(?:/[^/]+)*/"
+            b = new_state()
+            c_state = new_state()
+            d = new_state()
+            nxt = new_state()
+            raw_transitions[current] = (_MATCH_LITERAL, "/", b)
+            eps_edges[b].append(nxt)
+            raw_transitions[b] = (_MATCH_NON_SLASH, None, c_state)
+            raw_transitions[c_state] = (_MATCH_NON_SLASH, None, c_state)
+            eps_edges[c_state].append(d)
+            raw_transitions[d] = (_MATCH_LITERAL, "/", b)
+            current = nxt
         elif c == "*":
-            pattern += "[^/]*"
+            while i + 1 < pat_len and address_pattern[i + 1] == "*":
+                i += 1
+            nxt = new_state()
+            raw_transitions[current] = (_MATCH_NON_SLASH, None, current)
+            eps_edges[current].append(nxt)
+            current = nxt
         elif c == "?":
-            pattern += "[^/]"
+            nxt = new_state()
+            raw_transitions[current] = (_MATCH_NON_SLASH, None, nxt)
+            current = nxt
         elif c == "[":
-            # Like * and ?, a set must not match the separator between two parts.
-            pattern += "(?!/)["
             i += 1
-            if i < len(address_pattern) and address_pattern[i] == "!":
-                pattern += "^"
+            negated = False
+            if i < pat_len and address_pattern[i] == "!":
+                negated = True
                 i += 1
             set_start = i
-            can_start_range = False
+            chars: set[str] = set()
+            ranges: list[tuple[str, str]] = []
+            last_char: str | None = None
             expecting_range_end = False
-            while i < len(address_pattern) and address_pattern[i] != "]":
+            while i < pat_len and address_pattern[i] != "]":
                 char = address_pattern[i]
                 if char == "/":
                     return None
                 if expecting_range_end:
-                    if char in r"\^$.|()+*?[-&~":
-                        pattern += "\\"
-                    pattern += char
+                    assert last_char is not None
+                    if ord(last_char) > ord(char):
+                        return None
+                    ranges.append((last_char, char))
+                    last_char = None
                     expecting_range_end = False
-                    can_start_range = False
                 elif (
                     char == "-"
-                    and can_start_range
-                    and i + 1 < len(address_pattern)
+                    and last_char is not None
+                    and i + 1 < pat_len
                     and address_pattern[i + 1] != "]"
                 ):
-                    pattern += "-"
                     expecting_range_end = True
-                    can_start_range = False
                 else:
-                    if char in r"\^$.|()+*?[-&~":
-                        pattern += "\\"
-                    pattern += char
-                    can_start_range = True
+                    if last_char is not None:
+                        chars.add(last_char)
+                    last_char = char
                 i += 1
-            if i >= len(address_pattern) or i == set_start:
+            if i >= pat_len or i == set_start:
                 return None
-            pattern += "]"
+            if last_char is not None:
+                chars.add(last_char)
+            nxt = new_state()
+            raw_transitions[current] = (
+                _MATCH_CHARSET,
+                (negated, frozenset(chars), tuple(ranges)),
+                nxt,
+            )
+            current = nxt
         elif c == "{":
-            pattern += "("
             i += 1
-            while i < len(address_pattern) and address_pattern[i] != "}":
+            alts: list[str] = []
+            alt_start = i
+            while i < pat_len and address_pattern[i] != "}":
                 char = address_pattern[i]
                 if char == "/":
                     return None
                 if char == ",":
-                    pattern += "|"
-                elif char in r"\^$.|()[]+*?{":
-                    pattern += "\\" + char
-                else:
-                    pattern += char
+                    alts.append(address_pattern[alt_start:i])
+                    alt_start = i + 1
                 i += 1
-            if i >= len(address_pattern):
+            if i >= pat_len:
                 return None
-            pattern += ")"
-        elif c in r"\^$.|()[]+?":
-            pattern += "\\" + c
+            alts.append(address_pattern[alt_start:i])
+            nxt = new_state()
+            for alt in dict.fromkeys(alts):
+                if not alt:
+                    eps_edges[current].append(nxt)
+                else:
+                    prev = new_state()
+                    eps_edges[current].append(prev)
+                    for idx, alt_ch in enumerate(alt):
+                        target = nxt if idx == len(alt) - 1 else new_state()
+                        raw_transitions[prev] = (_MATCH_LITERAL, alt_ch, target)
+                        prev = target
+            current = nxt
         else:
-            pattern += c
+            nxt = new_state()
+            raw_transitions[current] = (_MATCH_LITERAL, c, nxt)
+            current = nxt
         i += 1
-    pattern += r"\Z"
 
-    try:
-        return re.compile(pattern)
-    except re.error:
-        # If the pattern is invalid, it won't match anything.
-        return None
+    accept_state = current
+    num_states = len(raw_transitions)
+    closures: list[int] = [0] * num_states
+    for start in range(num_states):
+        mask = 1 << start
+        stack = [start]
+        while stack:
+            state = stack.pop()
+            for nxt_state in eps_edges[state]:
+                bit = 1 << nxt_state
+                if not (mask & bit):
+                    mask |= bit
+                    stack.append(nxt_state)
+        closures[start] = mask
+
+    trans_mask = 0
+    compiled_transitions: list[_Transition | None] = [None] * num_states
+    for state, raw in enumerate(raw_transitions):
+        if raw is not None:
+            kind, data, target = raw
+            compiled_transitions[state] = (kind, data, closures[target])
+            trans_mask |= 1 << state
+
+    return _CompiledAddressPattern(
+        start_mask=closures[0],
+        accept_bit=1 << accept_state,
+        trans_mask=trans_mask,
+        transitions=tuple(compiled_transitions),
+    )
 
 
 @functools.lru_cache(maxsize=1024)
-def _compile_wildcard_address(address: str) -> re.Pattern[str]:
+def _compile_wildcard_address(address: str) -> _CompiledWildcardAddress:
     """Compile a server-side mapped address containing ``*`` wildcards."""
-    return re.compile(re.escape(address).replace(r"\*", ".*?") + r"\Z")
+    return _CompiledWildcardAddress(address)
 
 
 class Handler:
@@ -435,7 +598,7 @@ class Dispatcher:
             Generator yielding Handlers matching address_pattern
         """
         is_exact = _PATTERN_META_RE.search(address_pattern) is None
-        patterncompiled: re.Pattern[str] | None = None
+        patterncompiled: _CompiledAddressPattern | None = None
         if not is_exact:
             patterncompiled = _compile_address_pattern(address_pattern)
             if patterncompiled is None:

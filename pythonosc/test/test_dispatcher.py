@@ -1284,6 +1284,31 @@ class TestDispatcher(unittest.IsolatedAsyncioTestCase):
                 "/never_mapped", h1, needs_reply_address=True, needs_context=True
             )
 
+    def test_pathological_patterns_avoid_catastrophic_backtracking(self) -> None:
+        cases = [
+            ("/" + "*" * 40 + "x", "/" + "a" * 40 + "y"),
+            ("/" + "*a" * 25 + "*b", "/" + "a" * 30 + "c"),
+            ("//a" * 30 + "//b", "/a" * 30 + "/c"),
+            ("/" + "{a,aa}" * 30 + "b", "/" + "a" * 30 + "c"),
+        ]
+        for pattern, target in cases:
+            with self.subTest(pattern=pattern[:24]):
+                disp = Dispatcher()
+                disp.map(target, _DummyHandler(1))
+                start = time.monotonic()
+                self.assertEqual([], list(disp.handlers_for_address(pattern)))
+                elapsed = time.monotonic() - start
+                self.assertLess(elapsed, 0.5)
+
+        # Server-side mapped wildcard addresses also avoid exponential backtracking.
+        wildcard_disp = Dispatcher()
+        wildcard_disp.map("/" + "*a" * 25 + "*b", _DummyHandler(1))
+        start = time.monotonic()
+        self.assertEqual(
+            [], list(wildcard_disp.handlers_for_address("/" + "a" * 30 + "c"))
+        )
+        self.assertLess(time.monotonic() - start, 0.5)
+
 
 if __name__ == "__main__":
     unittest.main()
