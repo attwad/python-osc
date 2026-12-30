@@ -10,9 +10,9 @@ from pythonosc import osc_server
 from pythonosc.dispatcher import Dispatcher
 
 
-def echo_handler(client_addr, unused_addr, args):
-    print(unused_addr, args)
-    return (unused_addr, args)
+def echo_handler(client_addr, address, *args):
+    print(client_addr, address, args)
+    return (address, *args)
 
 
 if __name__ == "__main__":
@@ -24,6 +24,6 @@ if __name__ == "__main__":
     dispatcher = Dispatcher()
     dispatcher.set_default_handler(echo_handler, True)
 
-    server = osc_server.ThreadingOSCUDPServer((args.ip, args.port), dispatcher)
-    print(f"Serving on {server.server_address}")
-    server.serve_forever()
+    with osc_server.ThreadingOSCUDPServer((args.ip, args.port), dispatcher) as server:
+        print(f"Serving on {server.server_address}")
+        server.serve_forever()
