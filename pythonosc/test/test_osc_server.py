@@ -641,6 +641,58 @@ class TestAsyncIOOSCUDPServerLoopOptions(unittest.TestCase):
         finally:
             loop.close()
 
+    def test_udp_and_async_udp_normalize_ipv6_client_address_for_dispatcher(self):
+        self.assertEqual(
+            osc_server._normalize_client_address(("127.0.0.1", True)), ("", 0)
+        )
+        self.assertEqual(
+            osc_server._normalize_client_address("/tmp/unix.sock"), ("", 0)
+        )
+        ipv6_addr = ("fe80::1", 54321, 0, 7)
+
+        # Synchronous UDP handler normalizes to (host, port) for dispatcher
+        # while preserving the full 4-tuple for sendto().
+        received_sync: list[tuple[str, int]] = []
+        disp_sync = dispatcher.Dispatcher()
+
+        def sync_handler(client_addr, address):
+            received_sync.append(client_addr)
+            return "/reply"
+
+        disp_sync.map("/SYNC", sync_handler, needs_reply_address=True)
+        server_mock = unittest.mock.Mock()
+        server_mock.dispatcher = disp_sync
+        sock_mock = unittest.mock.Mock()
+        osc_server._UDPHandler(
+            (_SIMPLE_MSG_NO_PARAMS, sock_mock), ipv6_addr, server_mock
+        )
+        self.assertEqual(received_sync, [("fe80::1", 54321)])
+        sock_mock.sendto.assert_called_once()
+        self.assertEqual(sock_mock.sendto.call_args.args[1], ipv6_addr)
+
+        # AsyncIO UDP handler also normalizes to (host, port) for dispatcher
+        # while preserving the full 4-tuple for transport.sendto().
+        received_async: list[tuple[str, int]] = []
+        disp_async = dispatcher.Dispatcher()
+
+        def async_handler(client_addr, address):
+            received_async.append(client_addr)
+            return "/reply"
+
+        disp_async.map("/SYNC", async_handler, needs_reply_address=True)
+
+        async def run_async() -> None:
+            protocol = osc_server.AsyncIOOSCUDPServer._OSCProtocolFactory(disp_async)
+            transport = unittest.mock.Mock(spec=asyncio.DatagramTransport)
+            transport.is_closing.return_value = False
+            protocol.connection_made(transport)
+            await protocol._handle_datagram(_SIMPLE_MSG_NO_PARAMS, ipv6_addr)
+            self.assertEqual(received_async, [("fe80::1", 54321)])
+            transport.sendto.assert_called_once()
+            self.assertEqual(transport.sendto.call_args.args[1], ipv6_addr)
+
+        asyncio.run(run_async())
+
 
 if __name__ == "__main__":
     unittest.main()

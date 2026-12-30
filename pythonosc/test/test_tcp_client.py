@@ -3,7 +3,13 @@ import socket
 import unittest
 from unittest import mock
 
-from pythonosc import osc_message_builder, tcp_client
+from pythonosc import (
+    osc_bundle_builder,
+    osc_message,
+    osc_message_builder,
+    osc_packet,
+    tcp_client,
+)
 from pythonosc.dispatcher import Dispatcher
 from pythonosc.parsing import slip
 
@@ -792,6 +798,127 @@ class TestAsyncTcpClient(unittest.IsolatedAsyncioTestCase):
         ) as custom_client:
             self.assertIs(custom_client.dispatcher, falsy_dispatcher)
             self.assertEqual(custom_client._parser.max_buffer_size, 32)
+
+    @mock.patch("socket.socket")
+    def test_simple_tcp_client_get_messages_handles_bundle(self, mock_socket_ctor):
+        empty_bundle = osc_bundle_builder.OscBundleBuilder(
+            osc_bundle_builder.IMMEDIATELY
+        ).build()
+        bundle_builder = osc_bundle_builder.OscBundleBuilder(
+            osc_bundle_builder.IMMEDIATELY
+        )
+        bundle_builder.add_content(osc_message_builder.build_msg("/a", 1))
+        bundle_builder.add_content(osc_message_builder.build_msg("/b", 2))
+        bundle = bundle_builder.build()
+        single = osc_message_builder.build_msg("/c", 3)
+
+        mock_socket_ctor.return_value.recv.side_effect = [
+            slip.encode(empty_bundle.dgram)
+            + slip.encode(bundle.dgram)
+            + slip.encode(single.dgram),
+            b"",
+        ]
+        with tcp_client.SimpleTCPClient("127.0.0.1", 31337) as client:
+            got = list(client.get_messages())
+        self.assertEqual(
+            [(m.address, m.params) for m in got],
+            [("/a", [1]), ("/b", [2]), ("/c", [3])],
+        )
+
+        mock_socket_ctor.return_value.recv.side_effect = [
+            slip.encode(b"#bundle\x00"),
+            b"",
+        ]
+        with (
+            tcp_client.SimpleTCPClient("127.0.0.1", 31337) as client,
+            self.assertRaises(osc_message.ParseError) as ctx,
+        ):
+            list(client.get_messages())
+        self.assertIsInstance(ctx.exception.__cause__, osc_packet.ParseError)
+
+    @mock.patch("asyncio.open_connection")
+    async def test_async_simple_tcp_client_get_messages_handles_bundle(
+        self, mock_open_conn
+    ):
+        empty_bundle = osc_bundle_builder.OscBundleBuilder(
+            osc_bundle_builder.IMMEDIATELY
+        ).build()
+        bundle_builder = osc_bundle_builder.OscBundleBuilder(
+            osc_bundle_builder.IMMEDIATELY
+        )
+        bundle_builder.add_content(osc_message_builder.build_msg("/a", 1))
+        bundle_builder.add_content(osc_message_builder.build_msg("/b", 2))
+        bundle = bundle_builder.build()
+        single = osc_message_builder.build_msg("/c", 3)
+
+        mock_reader = mock.Mock()
+        mock_reader.read = mock.AsyncMock(
+            side_effect=[
+                slip.encode(empty_bundle.dgram)
+                + slip.encode(bundle.dgram)
+                + slip.encode(single.dgram),
+                b"",
+            ]
+        )
+        mock_writer = mock.Mock()
+        mock_writer.drain = mock.AsyncMock()
+        mock_writer.wait_closed = mock.AsyncMock()
+        mock_open_conn.return_value = (mock_reader, mock_writer)
+
+        async with tcp_client.AsyncSimpleTCPClient("127.0.0.1", 31337) as client:
+            got = [m async for m in client.get_messages()]
+        self.assertEqual(
+            [(m.address, m.params) for m in got],
+            [("/a", [1]), ("/b", [2]), ("/c", [3])],
+        )
+
+        mock_reader.read = mock.AsyncMock(
+            side_effect=[slip.encode(b"#bundle\x00"), b""]
+        )
+        async with tcp_client.AsyncSimpleTCPClient("127.0.0.1", 31337) as client:
+            with self.assertRaises(osc_message.ParseError) as ctx:
+                [m async for m in client.get_messages()]
+            self.assertIsInstance(ctx.exception.__cause__, osc_packet.ParseError)
+
+    @mock.patch("asyncio.open_connection")
+    async def test_send_enforces_timeout(self, mock_open_conn):
+        mock_reader = mock.Mock()
+        mock_writer = mock.Mock()
+
+        async def stalled_drain() -> None:
+            await asyncio.sleep(10.0)
+
+        mock_writer.drain = stalled_drain
+        mock_writer.wait_closed = mock.AsyncMock()
+        mock_open_conn.return_value = (mock_reader, mock_writer)
+
+        async with tcp_client.AsyncTCPClient(
+            "127.0.0.1", 31337, timeout=0.05
+        ) as client:
+            with self.assertRaises(TimeoutError):
+                await client.send(osc_message_builder.build_msg("/ping"))
+            mock_writer.transport.abort.assert_called_once()
+            self.assertIsNone(client.writer)
+            self.assertIsNone(client.reader)
+
+    @mock.patch("asyncio.open_connection")
+    async def test_open_closes_previous_connection_on_reentry(self, mock_open_conn):
+        reader1, writer1 = mock.Mock(), mock.Mock()
+        writer1.can_write_eof.return_value = False
+        writer1.wait_closed = mock.AsyncMock()
+        reader2, writer2 = mock.Mock(), mock.Mock()
+        writer2.can_write_eof.return_value = False
+        writer2.wait_closed = mock.AsyncMock()
+        mock_open_conn.side_effect = [(reader1, writer1), (reader2, writer2)]
+
+        client = tcp_client.AsyncTCPClient("127.0.0.1", 31337)
+        await client.open()
+        await client.open()
+        writer1.close.assert_called_once()
+        writer1.wait_closed.assert_awaited_once()
+        self.assertIs(client.writer, writer2)
+        await client.close()
+        writer2.close.assert_called_once()
 
 
 if __name__ == "__main__":

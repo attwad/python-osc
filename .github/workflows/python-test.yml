@@ -24,7 +24,7 @@ jobs:
         python-version: ['3.11', '3.12', '3.13', '3.14', '3.15']
 
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
     - name: Set up uv
       uses: astral-sh/setup-uv@v7
       with:
@@ -43,7 +43,7 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
     - name: Set up uv
       uses: astral-sh/setup-uv@v7
       with:
@@ -60,7 +60,7 @@ jobs:
   macos:
     runs-on: macos-latest
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
     - name: Set up uv
       uses: astral-sh/setup-uv@v7
       with:
@@ -77,7 +77,7 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
     - name: Set up uv
       uses: astral-sh/setup-uv@v7
     - name: Run ruff format
@@ -86,7 +86,7 @@ jobs:
   docs:
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
     - name: Set up uv
       uses: astral-sh/setup-uv@v7
       with:
@@ -97,7 +97,7 @@ jobs:
   check-types-published:
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
     - name: Set up uv
       uses: astral-sh/setup-uv@v7
       with:

@@ -3,12 +3,15 @@
 import socket
 from collections.abc import Generator, Iterable
 from types import TracebackType
-from typing import Self
+from typing import Any, Self
 
 from pythonosc.dispatcher import Dispatcher
 from pythonosc.osc_bundle import OscBundle
 from pythonosc.osc_message import OscMessage
+from pythonosc.osc_message import ParseError as MessageParseError
 from pythonosc.osc_message_builder import ArgValue, build_msg
+from pythonosc.osc_packet import OscPacket
+from pythonosc.osc_packet import ParseError as PacketParseError
 
 
 class UDPClient:
@@ -37,33 +40,40 @@ class UDPClient:
 
         last_error: OSError | None = None
         sock: socket.socket | None = None
+        sockaddr: tuple[Any, ...] | None = None
         for addr in socket.getaddrinfo(
             address, port, type=socket.SOCK_DGRAM, family=family
         ):
-            af, socktype, _protocol, _canonname, _sa = addr
+            af, socktype, proto, _canonname, sa = addr
 
             try:
-                sock = socket.socket(af, socktype)
+                sock = socket.socket(af, socktype, proto)
             except OSError as exc:
                 last_error = exc
                 continue
+            sockaddr = sa
             break
 
-        if sock is None:
+        if sock is None or sockaddr is None:
             if last_error is not None:
                 raise last_error
             raise OSError(f"Could not create UDP socket for {address}:{port}")
 
-        self._sock = sock
-        self._sock.setblocking(False)
-        if timeout is not None:
-            self._sock.settimeout(timeout)
-        self._timeout = timeout
+        try:
+            sock.setblocking(False)
+            if timeout is not None:
+                sock.settimeout(timeout)
+            if allow_broadcast:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        except BaseException:
+            sock.close()
+            raise
 
-        if allow_broadcast:
-            self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        self._sock = sock
+        self._timeout = timeout
         self._address = address
         self._port = port
+        self._sockaddr = sockaddr
 
     def __enter__(self) -> Self:
         return self
@@ -86,7 +96,7 @@ class UDPClient:
         Args:
             content: Message or bundle to be sent
         """
-        self._sock.sendto(content.dgram, (self._address, self._port))
+        self._sock.sendto(content.dgram, self._sockaddr)
 
     def receive(self, timeout: float | None = None) -> bytes:
         """Wait ``timeout`` seconds for a message and return the raw bytes.
@@ -137,7 +147,12 @@ class SimpleUDPClient(UDPClient):
     def get_messages(
         self, timeout: float | None = None
     ) -> Generator[OscMessage, None, None]:
-        """Wait ``timeout`` seconds for a message from the server and convert it to an :class:`~pythonosc.osc_message.OscMessage`.
+        """Wait ``timeout`` seconds for packets from the server and yield :class:`~pythonosc.osc_message.OscMessage` instances.
+
+        Incoming :class:`~pythonosc.osc_bundle.OscBundle` packets are unpacked
+        into their contained messages. Raises
+        :class:`~pythonosc.osc_message.ParseError` if a received packet cannot
+        be parsed.
 
         Args:
             timeout: Time in seconds to wait for a message.
@@ -145,7 +160,15 @@ class SimpleUDPClient(UDPClient):
         """
         msg = self.receive(timeout)
         while msg:
-            yield OscMessage(msg)
+            if OscBundle.dgram_is_bundle(msg):
+                try:
+                    packet = OscPacket(msg)
+                except PacketParseError as err:
+                    raise MessageParseError(str(err)) from err
+                for timed in packet.messages:
+                    yield timed.message
+            else:
+                yield OscMessage(msg)
             msg = self.receive(timeout)
 
 

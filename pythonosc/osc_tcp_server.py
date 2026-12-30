@@ -46,7 +46,7 @@ from types import TracebackType
 from typing import Self
 
 from pythonosc.dispatcher import Dispatcher
-from pythonosc.osc_server import _build_reply_dgram
+from pythonosc.osc_server import _build_reply_dgram, _normalize_client_address
 from pythonosc.parsing import slip
 from pythonosc.parsing.framing import (
     BINARY_LENGTH_FRAMING,
@@ -72,6 +72,18 @@ def get_framing(mode: str) -> Framing:
         raise ValueError(f"Unsupported OSC mode: {mode}") from None
 
 
+def _validate_max_buffer_size(max_buffer_size: int) -> int:
+    if (
+        isinstance(max_buffer_size, bool)
+        or not isinstance(max_buffer_size, int)
+        or max_buffer_size <= 0
+    ):
+        raise ValueError(
+            f"max_buffer_size must be a positive integer, got {max_buffer_size!r}"
+        )
+    return max_buffer_size
+
+
 class TCPHandler(socketserver.BaseRequestHandler):
     """Handles incoming framed OSC messages over a TCP connection.
 
@@ -85,14 +97,15 @@ class TCPHandler(socketserver.BaseRequestHandler):
         parser = FramingParser(
             self.server.framing, max_buffer_size=self.server.max_buffer_size
         )
+        client_address = _normalize_client_address(self.client_address)
 
         while True:
             try:
                 chunk = self.request.recv(16384)
-            except (ConnectionResetError, BrokenPipeError) as exc:
+            except ConnectionError as exc:
                 logger.debug(
                     "TCP connection from %s closed abruptly during recv: %s",
-                    self.client_address,
+                    client_address,
                     exc,
                 )
                 return
@@ -104,23 +117,23 @@ class TCPHandler(socketserver.BaseRequestHandler):
             except (slip.ProtocolError, ValueError) as exc:
                 logger.warning(
                     "Closing TCP connection from %s due to framing error: %s",
-                    self.client_address,
+                    client_address,
                     exc,
                 )
                 return
 
             for p in packets:
                 resp = self.server.dispatcher.call_handlers_for_packet(
-                    p, self.client_address
+                    p, client_address
                 )
                 for r in resp:
                     framed = self.server.framing.encode(_build_reply_dgram(r))
                     try:
                         self.request.sendall(framed)
-                    except (ConnectionResetError, BrokenPipeError) as exc:
+                    except ConnectionError as exc:
                         logger.debug(
                             "TCP connection from %s closed abruptly during send: %s",
-                            self.client_address,
+                            client_address,
                             exc,
                         )
                         return
@@ -158,7 +171,7 @@ class OSCTCPServer(socketserver.TCPServer):
         self.request_queue_size = 300
         self.dispatcher = dispatcher
         self.framing = get_framing(mode)
-        self.max_buffer_size = max_buffer_size
+        self.max_buffer_size = _validate_max_buffer_size(max_buffer_size)
 
         if family is not None:
             self.address_family = family
@@ -234,7 +247,7 @@ class AsyncOSCTCPServer:
         self._server_address = server_address
         self.dispatcher = dispatcher
         self.framing = get_framing(mode)
-        self.max_buffer_size = max_buffer_size
+        self.max_buffer_size = _validate_max_buffer_size(max_buffer_size)
         self._server: asyncio.Server | None = None
         self._client_writers: set[asyncio.StreamWriter] = set()
         self._client_tasks: set[asyncio.Task[object]] = set()
@@ -302,20 +315,12 @@ class AsyncOSCTCPServer:
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
         parser = FramingParser(self.framing, max_buffer_size=self.max_buffer_size)
-        client_address: tuple[str, int] = ("", 0)
-        peername = writer.get_extra_info("peername")
-        if (
-            isinstance(peername, tuple)
-            and len(peername) >= 2
-            and isinstance(peername[0], str)
-            and isinstance(peername[1], int)
-        ):
-            client_address = (peername[0], peername[1])
+        client_address = _normalize_client_address(writer.get_extra_info("peername"))
 
         while True:
             try:
                 chunk = await reader.read(16384)
-            except (ConnectionResetError, BrokenPipeError) as exc:
+            except ConnectionError as exc:
                 logger.debug(
                     "Async TCP connection from %s closed abruptly during read: %s",
                     client_address,
@@ -344,7 +349,7 @@ class AsyncOSCTCPServer:
                     try:
                         writer.write(framed)
                         await writer.drain()
-                    except (ConnectionResetError, BrokenPipeError) as exc:
+                    except ConnectionError as exc:
                         logger.debug(
                             "Async TCP connection from %s closed abruptly during drain: %s",
                             client_address,
