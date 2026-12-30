@@ -57,23 +57,6 @@ jobs:
     - name: Test with pytest
       run: uv run pytest --cov=pythonosc --cov-report=term-missing
 
-  macos:
-    runs-on: macos-latest
-    steps:
-    - uses: actions/checkout@v7
-    - name: Set up uv
-      uses: astral-sh/setup-uv@v7
-      with:
-        python-version: '3.13'
-    - name: Install dependencies
-      run: uv sync --group dev
-    - name: Lint with ruff
-      run: uv run ruff check .
-    - name: Check with mypy
-      run: uv run mypy pythonosc examples
-    - name: Test with pytest
-      run: uv run pytest --cov=pythonosc --cov-report=term-missing
-
   lint:
     runs-on: ubuntu-latest
     steps:
