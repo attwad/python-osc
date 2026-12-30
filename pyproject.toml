@@ -46,6 +46,7 @@ dev = [
 [tool.uv.build-backend]
 module-name = "pythonosc"
 module-root = "."
+wheel-exclude = ["pythonosc/test/**"]
 
 [tool.pytest.ini_options]
 filterwarnings = ["error"]
